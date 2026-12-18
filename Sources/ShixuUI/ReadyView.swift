@@ -1,3 +1,4 @@
+import AppKit
 import PhotoSorterCore
 import SwiftUI
 
@@ -156,15 +157,17 @@ private struct DayStartTimeControl: View {
             .accessibilityLabel("一天窗口开始时间的小时")
             .accessibilityValue(String(format: "%02d 时", hour))
             .popover(isPresented: $hourPopoverState.value) {
-                TimeChoicesPopover(
-                    title: "选择开始小时",
+                WheelTimePopover(
+                    title: "滚动选择开始小时",
                     values: Array(0...23),
                     selected: hour,
-                    columns: 6
-                ) { value in
-                    model.setDayStartMinutes(value * 60 + minute)
-                    hourPopoverState.value = false
-                }
+                    onSelect: { value in
+                        model.setDayStartMinutes(value * 60 + minute, debounce: true)
+                    },
+                    onDone: {
+                        hourPopoverState.value = false
+                    }
+                )
             }
 
             Text(":")
@@ -180,15 +183,17 @@ private struct DayStartTimeControl: View {
             .accessibilityLabel("一天窗口开始时间的分钟")
             .accessibilityValue(String(format: "%02d 分", minute))
             .popover(isPresented: $minutePopoverState.value) {
-                TimeChoicesPopover(
-                    title: "选择开始分钟",
+                WheelTimePopover(
+                    title: "滚动选择开始分钟",
                     values: Array(0...59),
                     selected: minute,
-                    columns: 10
-                ) { value in
-                    model.setDayStartMinutes(hour * 60 + value)
-                    minutePopoverState.value = false
-                }
+                    onSelect: { value in
+                        model.setDayStartMinutes(hour * 60 + value, debounce: true)
+                    },
+                    onDone: {
+                        minutePopoverState.value = false
+                    }
+                )
             }
 
             Text("开始，到次日同一时间")
@@ -229,46 +234,235 @@ private struct DayStartTimeControl: View {
     }
 }
 
-private struct TimeChoicesPopover: View {
+private struct WheelTimePopover: View {
     let title: String
     let values: [Int]
     let selected: Int
-    let columns: Int
     let onSelect: (Int) -> Void
+    let onDone: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
-            LazyVGrid(
-                columns: Array(
-                    repeating: GridItem(.fixed(30), spacing: 6),
-                    count: columns
-                ),
-                spacing: 6
-            ) {
-                ForEach(values, id: \.self) { value in
-                    Button {
-                        onSelect(value)
-                    } label: {
-                        Text(String(format: "%02d", value))
-                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(value == selected ? Color.white : Color.primary)
-                            .frame(width: 30, height: 26)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(
-                                        value == selected
-                                            ? Color.brandOrange
-                                            : Color.primary.opacity(0.055)
-                                    )
-                            )
-                    }
-                    .buttonStyle(PlainPressButtonStyle())
-                }
+            WheelValuePicker(values: values, value: selected, onChange: onSelect)
+                .frame(width: 112, height: 150)
+            Text("滚动鼠标滚轮或按 ↑ ↓ 选择")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Button("完成") {
+                onDone()
             }
+            .buttonStyle(SoftButtonStyle(minHeight: 28))
+            .keyboardShortcut(.defaultAction)
         }
         .padding(14)
+    }
+}
+
+/// Turns scroll deltas into wheel-picker steps. A positive vertical delta
+/// (scrolling up) moves to the previous, smaller value; scrolling down moves
+/// to the next, larger value.
+struct WheelScrollAccumulator {
+    private let preciseStep: CGFloat = 18
+    private var remainder: CGFloat = 0
+
+    init() {}
+
+    mutating func steps(for deltaY: CGFloat, precise: Bool) -> Int {
+        guard deltaY != 0 else { return 0 }
+        if precise {
+            remainder += deltaY
+            var steps = 0
+            while remainder >= preciseStep {
+                remainder -= preciseStep
+                steps -= 1
+            }
+            while remainder <= -preciseStep {
+                remainder += preciseStep
+                steps += 1
+            }
+            return steps
+        }
+        let magnitude = max(1, Int(abs(deltaY).rounded(.up)))
+        return deltaY > 0 ? -magnitude : magnitude
+    }
+
+    mutating func reset() {
+        remainder = 0
+    }
+}
+
+private struct WheelValuePicker: NSViewRepresentable {
+    let values: [Int]
+    let value: Int
+    let onChange: (Int) -> Void
+
+    func makeNSView(context: Context) -> WheelPickerNSView {
+        let picker = WheelPickerNSView(values: values, selected: value)
+        picker.onSelect = onChange
+        return picker
+    }
+
+    func updateNSView(_ nsView: WheelPickerNSView, context: Context) {
+        nsView.onSelect = onChange
+        nsView.update(values: values, selected: value)
+    }
+}
+
+final class WheelPickerNSView: NSView {
+    private var values: [Int]
+    private var selectedIndex: Int
+    private var accumulator = WheelScrollAccumulator()
+    private let rowHeight: CGFloat = 30
+    var onSelect: ((Int) -> Void)?
+
+    init(values: [Int], selected: Int) {
+        self.values = values
+        self.selectedIndex = values.firstIndex(of: selected) ?? 0
+        super.init(frame: .zero)
+        setAccessibilityRole(.list)
+        setAccessibilityLabel("滚动选择数值")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: 112, height: 150)
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.window?.makeFirstResponder(self)
+        }
+    }
+
+    func update(values newValues: [Int], selected: Int) {
+        if values != newValues {
+            values = newValues
+            selectedIndex = newValues.firstIndex(of: selected) ?? 0
+            needsDisplay = true
+            return
+        }
+        if let index = newValues.firstIndex(of: selected), index != selectedIndex {
+            selectedIndex = index
+            needsDisplay = true
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let steps = accumulator.steps(
+            for: event.scrollingDeltaY,
+            precise: event.hasPreciseScrollingDeltas
+        )
+        if steps != 0 {
+            move(by: steps)
+        }
+        if event.phase == .ended || event.phase == .cancelled
+            || event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+            accumulator.reset()
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 126:
+            move(by: -1)
+        case 125:
+            move(by: 1)
+        default:
+            super.keyDown(with: event)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+    }
+
+    func move(by steps: Int) {
+        guard !values.isEmpty else { return }
+        let nextIndex = min(max(selectedIndex + steps, 0), values.count - 1)
+        guard nextIndex != selectedIndex else { return }
+        selectedIndex = nextIndex
+        needsDisplay = true
+        NSHapticFeedbackManager.defaultPerformer.perform(
+            .alignment,
+            performanceTime: .now
+        )
+        onSelect?(values[selectedIndex])
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard !values.isEmpty,
+              let context = NSGraphicsContext.current?.cgContext else {
+            return
+        }
+
+        let brandColor = NSColor(
+            srgbRed: 0.92,
+            green: 0.34,
+            blue: 0.16,
+            alpha: 1
+        )
+        let centerY = bounds.midY
+        let highlightRect = NSRect(
+            x: 4,
+            y: centerY - rowHeight / 2,
+            width: bounds.width - 8,
+            height: rowHeight
+        )
+        context.setFillColor(brandColor.withAlphaComponent(0.10).cgColor)
+        context.addPath(
+            CGPath(
+                roundedRect: highlightRect,
+                cornerWidth: 8,
+                cornerHeight: 8,
+                transform: nil
+            )
+        )
+        context.fillPath()
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+
+        for offset in -2...2 {
+            let index = selectedIndex + offset
+            guard values.indices.contains(index) else { continue }
+            let distance = abs(offset)
+            let alpha: CGFloat = distance == 0 ? 1 : (distance == 1 ? 0.52 : 0.24)
+            let font = NSFont.monospacedDigitSystemFont(
+                ofSize: distance == 0 ? 16 : 13,
+                weight: distance == 0 ? .semibold : .regular
+            )
+            let color = distance == 0
+                ? brandColor
+                : NSColor.labelColor.withAlphaComponent(alpha)
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: color,
+                .paragraphStyle: paragraph
+            ]
+            let text = String(format: "%02d", values[index]) as NSString
+            let textHeight = text.size(withAttributes: attributes).height
+            let rowY = centerY - rowHeight / 2 - CGFloat(offset) * rowHeight
+            text.draw(
+                in: NSRect(
+                    x: 0,
+                    y: rowY + (rowHeight - textHeight) / 2,
+                    width: bounds.width,
+                    height: textHeight
+                ),
+                withAttributes: attributes
+            )
+        }
     }
 }
 

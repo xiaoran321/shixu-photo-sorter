@@ -54,6 +54,7 @@ public final class AppModel: ObservableObject {
     private let defaults: UserDefaults
     private let timeZone: TimeZone
     private var scanTask: Task<Void, Never>?
+    private var dayStartRescanTask: Task<Void, Never>?
     private var scanGeneration = 0
 
     private static let choiceKey = "shixu.intervalChoice"
@@ -261,7 +262,7 @@ public final class AppModel: ObservableObject {
         rescan(debounce: false)
     }
 
-    public func setDayStartMinutes(_ newValue: Int) {
+    public func setDayStartMinutes(_ newValue: Int, debounce: Bool = false) {
         let clamped = min(
             max(newValue, GroupingSchedule.allowedDayStartMinutes.lowerBound),
             GroupingSchedule.allowedDayStartMinutes.upperBound
@@ -270,7 +271,19 @@ public final class AppModel: ObservableObject {
         dayStartMinutes = clamped
         defaults.set(clamped, forKey: Self.dayStartMinutesKey)
         if choice == .oneDay {
-            rescan(debounce: false)
+            dayStartRescanTask?.cancel()
+            if debounce {
+                dayStartRescanTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    guard let self, !Task.isCancelled, !self.isBusy,
+                          self.choice == .oneDay else {
+                        return
+                    }
+                    self.rescan(debounce: false)
+                }
+            } else {
+                rescan(debounce: false)
+            }
         }
     }
 
