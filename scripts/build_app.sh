@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-1.2.0}"
-BUILD_NUMBER="${BUILD_NUMBER:-3}"
+VERSION="${VERSION:-1.2.1}"
+BUILD_NUMBER="${BUILD_NUMBER:-4}"
 ARCHS="${ARCHS:-arm64 x86_64}"
 APP_NAME="时序"
 BUNDLE_NAME="${APP_NAME}.app"

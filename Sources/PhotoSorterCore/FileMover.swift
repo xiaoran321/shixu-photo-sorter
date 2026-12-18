@@ -221,7 +221,9 @@ public enum FileMover {
     ///
     /// The complete undo is preflighted before anything is moved. Missing
     /// sorted files and occupied original paths therefore abort the undo
-    /// without overwriting anything or partially restoring files.
+    /// without overwriting anything or partially restoring files. Source
+    /// subfolders that were emptied by the original sort and later deleted are
+    /// safely recreated below the still-existing selected root.
     public static func undo(_ result: MoveResult) throws -> UndoResult {
         let fileManager = FileManager.default
 
@@ -236,23 +238,69 @@ public enum FileMover {
             )
         }
 
+        var missingSourceDirectoriesByPath: [String: URL] = [:]
         for record in result.moved {
-            try validateUndoItem(
+            let missing = try validateUndoItem(
                 source: record.source,
                 destination: record.destination,
+                root: result.rootURL,
                 fileManager: fileManager
             )
+            for directory in missing {
+                missingSourceDirectoriesByPath[directory.path] = directory
+            }
             for companion in record.companions {
-                try validateUndoItem(
+                let missingCompanionDirectories = try validateUndoItem(
                     source: companion.source,
                     destination: companion.destination,
+                    root: result.rootURL,
                     fileManager: fileManager
                 )
+                for directory in missingCompanionDirectories {
+                    missingSourceDirectoriesByPath[directory.path] = directory
+                }
             }
+        }
+        let missingSourceDirectories = missingSourceDirectoriesByPath.values.sorted {
+            if $0.pathComponents.count != $1.pathComponents.count {
+                return $0.pathComponents.count < $1.pathComponents.count
+            }
+            return $0.path < $1.path
         }
 
         var restoredPairs: [RestoredPair] = []
+        var recreatedSourceDirectories: [URL] = []
         do {
+            for directory in missingSourceDirectories {
+                if fileManager.fileExists(atPath: directory.path) {
+                    // A racing external change may have recreated this folder.
+                    // Only continue if it is still an ordinary directory.
+                    let values = try? directory.resourceValues(
+                        forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+                    )
+                    guard values?.isDirectory == true,
+                          values?.isSymbolicLink != true else {
+                        throw SortMoveError(
+                            failedItem: directory,
+                            reason: "原路径被同名文件或符号链接占用，未执行撤回，也没有覆盖它。"
+                        )
+                    }
+                    continue
+                }
+                do {
+                    try fileManager.createDirectory(
+                        at: directory,
+                        withIntermediateDirectories: false
+                    )
+                    recreatedSourceDirectories.append(directory)
+                } catch {
+                    throw SortMoveError(
+                        failedItem: directory,
+                        reason: "无法重建原来的子文件夹：\(error.localizedDescription)"
+                    )
+                }
+            }
+
             for record in result.moved.reversed() {
                 for companion in record.companions.reversed() {
                     try moveBackForUndo(
@@ -287,6 +335,7 @@ public enum FileMover {
                 )
             let rollbackFailures = rollbackUndo(
                 restoredPairs: restoredPairs,
+                createdSourceDirectories: recreatedSourceDirectories,
                 fileManager: fileManager
             )
             throw SortMoveError(
@@ -322,15 +371,17 @@ public enum FileMover {
         return UndoResult(
             rootURL: result.rootURL,
             restored: result.moved,
-            removedDirectoryURLs: removedDirectories
+            removedDirectoryURLs: removedDirectories,
+            recreatedDirectoryURLs: recreatedSourceDirectories
         )
     }
 
     private static func validateUndoItem(
         source: URL,
         destination: URL,
+        root: URL,
         fileManager: FileManager
-    ) throws {
+    ) throws -> [URL] {
         let destinationValues = try? destination.resourceValues(
             forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
         )
@@ -349,17 +400,87 @@ public enum FileMover {
             )
         }
 
-        let sourceDirectory = source.deletingLastPathComponent()
-        var parentIsDirectory: ObjCBool = false
-        guard fileManager.fileExists(
-            atPath: sourceDirectory.path,
-            isDirectory: &parentIsDirectory
-        ), parentIsDirectory.boolValue else {
+        return try missingSourceDirectories(
+            for: source.deletingLastPathComponent(),
+            root: root,
+            fileManager: fileManager
+        )
+    }
+
+    /// Empty source folders may have been deleted after sorting. Validate the
+    /// path from the still-existing selected root and return only the missing
+    /// descendants that undo may safely recreate.
+    private static func missingSourceDirectories(
+        for sourceDirectory: URL,
+        root: URL,
+        fileManager: FileManager
+    ) throws -> [URL] {
+        // Enumerated children may carry the /private prefix for a /var path
+        // (macOS temp folders). Resolve the longest existing prefix of both
+        // paths, then compare the remaining path components.
+        let canonicalRoot = canonicalizedPath(root)
+        let canonicalSource = canonicalizedPath(sourceDirectory)
+        let rootComponents = canonicalRoot.pathComponents
+        let canonicalSourceComponents = canonicalSource.pathComponents
+        guard canonicalSourceComponents.starts(with: rootComponents) else {
             throw SortMoveError(
                 failedItem: sourceDirectory,
-                reason: "原来的子文件夹已不存在，未执行撤回。请先恢复该文件夹，再重试。"
+                reason: "原路径不在所选根目录内，未执行撤回。"
             )
         }
+        let relativeComponents = Array(
+            canonicalSourceComponents.dropFirst(rootComponents.count)
+        )
+        let originalSourceComponents = sourceDirectory.standardizedFileURL.pathComponents
+        guard originalSourceComponents.suffix(relativeComponents.count)
+            .elementsEqual(relativeComponents) else {
+            throw SortMoveError(
+                failedItem: sourceDirectory,
+                reason: "原路径被同名文件或符号链接占用，未执行撤回，也没有覆盖或绕过它。"
+            )
+        }
+
+        var current = root.standardizedFileURL
+
+        var missing: [URL] = []
+        for component in relativeComponents {
+            current.appendPathComponent(component, isDirectory: true)
+            if fileManager.fileExists(atPath: current.path) {
+                let values = try? current.resourceValues(
+                    forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+                )
+                guard values?.isDirectory == true,
+                      values?.isSymbolicLink != true else {
+                    throw SortMoveError(
+                        failedItem: current,
+                        reason: "原路径被同名文件或符号链接占用，未执行撤回，也没有覆盖或绕过它。"
+                    )
+                }
+            } else {
+                missing.append(current)
+            }
+        }
+        return missing
+    }
+
+    /// Resolve symlinks only in the portion of the path that still exists.
+    /// This makes a /private/var temp path and its /var spelling comparable
+    /// even when the deleted source folder is not available to realpath().
+    private static func canonicalizedPath(_ url: URL) -> URL {
+        let fileManager = FileManager.default
+        var existing = url.standardizedFileURL
+        var missingComponents: [String] = []
+        while !fileManager.fileExists(atPath: existing.path) {
+            let parent = existing.deletingLastPathComponent()
+            if parent.path == existing.path { break }
+            missingComponents.insert(existing.lastPathComponent, at: 0)
+            existing = parent
+        }
+        var resolved = existing.resolvingSymlinksInPath()
+        for component in missingComponents {
+            resolved.appendPathComponent(component, isDirectory: true)
+        }
+        return resolved.standardizedFileURL
     }
 
     private static func moveBackForUndo(
@@ -385,6 +506,7 @@ public enum FileMover {
 
     private static func rollbackUndo(
         restoredPairs: [RestoredPair],
+        createdSourceDirectories: [URL] = [],
         fileManager: FileManager
     ) -> [String] {
         var failures: [String] = []
@@ -406,6 +528,22 @@ public enum FileMover {
             } catch {
                 failures.append(
                     "\(pair.originalSource.path) → \(pair.sortedDestination.path)：\(error.localizedDescription)"
+                )
+            }
+        }
+        for directory in createdSourceDirectories.reversed() {
+            do {
+                let values = try directory.resourceValues(
+                    forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+                )
+                guard values.isDirectory == true, values.isSymbolicLink != true,
+                      try fileManager.contentsOfDirectory(atPath: directory.path).isEmpty else {
+                    continue
+                }
+                try fileManager.removeItem(at: directory)
+            } catch {
+                failures.append(
+                    "\(directory.path)：\(error.localizedDescription)"
                 )
             }
         }

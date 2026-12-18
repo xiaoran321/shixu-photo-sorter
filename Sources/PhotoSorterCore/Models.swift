@@ -284,15 +284,18 @@ public struct UndoResult: Equatable, Sendable {
     public let rootURL: URL
     public let restored: [MoveRecord]
     public let removedDirectoryURLs: [URL]
+    public let recreatedDirectoryURLs: [URL]
 
     public init(
         rootURL: URL,
         restored: [MoveRecord],
-        removedDirectoryURLs: [URL]
+        removedDirectoryURLs: [URL],
+        recreatedDirectoryURLs: [URL] = []
     ) {
         self.rootURL = rootURL
         self.restored = restored
         self.removedDirectoryURLs = removedDirectoryURLs
+        self.recreatedDirectoryURLs = recreatedDirectoryURLs
     }
 
     public var restoredCount: Int { restored.count }
@@ -301,6 +304,7 @@ public struct UndoResult: Equatable, Sendable {
             partial + record.companions.filter { $0.kind == .xmp }.count
         }
     }
+    public var recreatedCount: Int { recreatedDirectoryURLs.count }
 }
 
 public enum PlannerError: Error, LocalizedError, Equatable, Sendable {

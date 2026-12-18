@@ -4,13 +4,16 @@ import Foundation
 ///
 /// Files are moved into date/time folders under the selected folder's root.
 /// When a plan would create more than 15 date folders, those folders are placed
-/// under Chinese month names. If the month folders span more than one year or
-/// there are more than six of them, a year folder is inserted above each month.
+/// under two-digit month names (01月–12月). If the month folders span more than
+/// one year or there are more than six of them, a year folder is inserted above
+/// each month.
 ///
 /// Already-generated hierarchies at the root (date folders, month folders, and
 /// year folders) are skipped together with their contents, so sorting the same
-/// folder again does not reprocess them. Hidden files, packages and symbolic
-/// links are never traversed. Planning never modifies the file system.
+/// folder again does not reprocess them. New photos sorted later keep using an
+/// existing month/year hierarchy (including legacy Chinese month folder names).
+/// Hidden files, packages and symbolic links are never traversed. Planning
+/// never modifies the file system.
 public enum Planner {
     private struct Candidate {
         let url: URL
@@ -37,6 +40,22 @@ public enum Planner {
         let members: [Candidate]
         let year: Int
         let month: Int
+    }
+
+    /// Existing date/month/year folders written by an earlier sort. Once a
+    /// hierarchy is present, later sorts keep placing new dates inside that
+    /// same hierarchy instead of starting a flat or differently-shaped one.
+    private struct ExistingHierarchy {
+        let hasYearFolders: Bool
+        let rootMonthNames: [Int: String]
+        let yearMonthNames: [Int: [Int: String]]
+
+        func monthFolderName(year: Int, month: Int) -> String? {
+            if hasYearFolders {
+                return yearMonthNames[year]?[month]
+            }
+            return rootMonthNames[month]
+        }
     }
 
     private static let resourceKeys: [URLResourceKey] = [
@@ -339,6 +358,10 @@ public enum Planner {
         }
 
         let grouped = Dictionary(grouping: candidates, by: { $0.window.start })
+        let existingHierarchy = detectExistingHierarchy(
+            root: root,
+            fileManager: fileManager
+        )
         var drafts: [GroupDraft] = []
 
         for start in grouped.keys.sorted() {
@@ -362,23 +385,36 @@ public enum Planner {
             )
         }
 
-        // The hierarchy is chosen from this plan's date-folder count, not from
-        // folders that already existed on disk (those are skipped above).
-        let usesMonthFolders = drafts.count > 15
+        // New batches normally choose their shape by their own date-folder
+        // count. Already-sorted roots instead keep using their existing
+        // hierarchy, so adding one new day still joins the same month/year.
+        var usesMonthFolders = drafts.count > 15
         let distinctMonthCount = Set(drafts.map(\.month)).count
         let distinctYearCount = Set(drafts.map(\.year)).count
-        let usesYearFolders = usesMonthFolders
+        var usesYearFolders = usesMonthFolders
             && (distinctYearCount > 1 || distinctMonthCount > 6)
+        if existingHierarchy.hasYearFolders {
+            usesMonthFolders = true
+            usesYearFolders = true
+        } else if !existingHierarchy.rootMonthNames.isEmpty {
+            usesMonthFolders = true
+            usesYearFolders = false
+        }
 
         var groups: [SortGroup] = []
         var reservedDestinations = Set<String>()
 
         for draft in drafts {
+            let monthName = existingHierarchy.monthFolderName(
+                year: draft.year,
+                month: draft.month
+            ) ?? monthNames[draft.month - 1]
             let location = destinationLocation(
                 root: root,
                 draft: draft,
                 usesMonthFolders: usesMonthFolders,
-                usesYearFolders: usesYearFolders
+                usesYearFolders: usesYearFolders,
+                monthName: monthName
             )
             try validateDirectoryChain(
                 directoryURL: location.url,
@@ -478,7 +514,8 @@ public enum Planner {
         root: URL,
         draft: GroupDraft,
         usesMonthFolders: Bool,
-        usesYearFolders: Bool
+        usesYearFolders: Bool,
+        monthName: String
     ) -> (url: URL, relativePath: String) {
         guard usesMonthFolders else {
             return (
@@ -487,7 +524,6 @@ public enum Planner {
             )
         }
 
-        let monthName = monthNames[draft.month - 1]
         if usesYearFolders {
             let yearName = String(draft.year)
             let url = root
@@ -501,6 +537,112 @@ public enum Planner {
             .appendingPathComponent(monthName, isDirectory: true)
             .appendingPathComponent(draft.directoryName, isDirectory: true)
         return (url, "\(monthName)/\(draft.directoryName)")
+    }
+
+    private static func monthNumber(forGeneratedName name: String) -> Int? {
+        if let index = monthNames.firstIndex(of: name) {
+            return index + 1
+        }
+        if let index = legacyMonthNames.firstIndex(of: name) {
+            return index + 1
+        }
+        return nil
+    }
+
+    private static func preferredMonthFolderName(
+        for month: Int,
+        among candidates: Set<String>
+    ) -> String? {
+        if candidates.contains(monthNames[month - 1]) {
+            return monthNames[month - 1]
+        }
+        if candidates.contains(legacyMonthNames[month - 1]) {
+            return legacyMonthNames[month - 1]
+        }
+        return nil
+    }
+
+    /// Looks only at top-level generated hierarchy folders. Normal folders
+    /// named like a month/year do not count because they would not have been
+    /// skipped by the walk above.
+    private static func detectExistingHierarchy(
+        root: URL,
+        fileManager: FileManager
+    ) -> ExistingHierarchy {
+        let empty = ExistingHierarchy(
+            hasYearFolders: false,
+            rootMonthNames: [:],
+            yearMonthNames: [:]
+        )
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: root,
+            includingPropertiesForKeys: resourceKeys,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return empty
+        }
+
+        let resourceKeySet = Set(resourceKeys)
+        var rootMonthCandidates: [Int: Set<String>] = [:]
+        var yearMonthCandidates: [Int: [Int: Set<String>]] = [:]
+
+        for entry in entries {
+            guard let values = try? entry.resourceValues(forKeys: resourceKeySet),
+                  values.isDirectory == true,
+                  values.isSymbolicLink != true else {
+                continue
+            }
+            let name = entry.lastPathComponent
+
+            if let month = monthNumber(forGeneratedName: name),
+               looksLikeGeneratedMonthDirectory(entry, name: name, fileManager: fileManager) {
+                rootMonthCandidates[month, default: []].insert(name)
+                continue
+            }
+
+            guard looksLikeGeneratedYearDirectory(
+                entry,
+                name: name,
+                fileManager: fileManager
+            ), let year = Int(name) else {
+                continue
+            }
+            guard let children = try? fileManager.contentsOfDirectory(
+                at: entry,
+                includingPropertiesForKeys: resourceKeys,
+                options: [.skipsHiddenFiles]
+            ) else {
+                continue
+            }
+            var monthCandidates: [Int: Set<String>] = [:]
+            for child in children {
+                let childName = child.lastPathComponent
+                guard let month = monthNumber(forGeneratedName: childName),
+                      looksLikeGeneratedMonthDirectory(
+                        child,
+                        name: childName,
+                        fileManager: fileManager
+                      ) else {
+                    continue
+                }
+                monthCandidates[month, default: []].insert(childName)
+            }
+            yearMonthCandidates[year] = monthCandidates
+        }
+
+        let rootMonthNames = rootMonthCandidates.reduce(into: [Int: String]()) {
+            $0[$1.key] = preferredMonthFolderName(for: $1.key, among: $1.value)
+        }
+        let yearMonthNames = yearMonthCandidates.mapValues { candidates in
+            candidates.reduce(into: [Int: String]()) {
+                $0[$1.key] = preferredMonthFolderName(for: $1.key, among: $1.value)
+            }
+        }
+        return ExistingHierarchy(
+            hasYearFolders: !yearMonthCandidates.isEmpty,
+            rootMonthNames: rootMonthNames,
+            yearMonthNames: yearMonthNames
+        )
     }
 
     /// Checks every existing component in the destination path before the user
@@ -579,9 +721,7 @@ public enum Planner {
         name: String,
         fileManager: FileManager
     ) -> Bool {
-        guard monthNames.contains(name) || legacyMonthNames.contains(name) else {
-            return false
-        }
+        guard monthNumber(forGeneratedName: name) != nil else { return false }
         guard let children = try? fileManager.contentsOfDirectory(
             at: url,
             includingPropertiesForKeys: resourceKeys,

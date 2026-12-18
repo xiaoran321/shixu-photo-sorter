@@ -545,8 +545,12 @@ public final class AppModel: ObservableObject {
         let folderText = removed > 0
             ? "，并移除了 \(removed) 个本次新建的空文件夹"
             : ""
+        let recreated = result.recreatedDirectoryURLs.count
+        let recreatedText = recreated > 0
+            ? "，并重建了 \(recreated) 个被删除的原文件夹"
+            : ""
         let xmpCount = result.restoredXMPCount
         let xmpText = xmpCount > 0 ? "，\(xmpCount) 个 XMP 附属文件也已放回" : ""
-        return "已撤回所选整理：\(result.restoredCount) 个文件已回到原来的位置\(xmpText)\(folderText)。"
+        return "已撤回所选整理：\(result.restoredCount) 个文件已回到原来的位置\(recreatedText)\(xmpText)\(folderText)。"
     }
 }

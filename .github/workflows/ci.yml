@@ -20,19 +20,19 @@ jobs:
 
       - name: Build a signed app bundle
         env:
-          VERSION: 1.2.0
+          VERSION: 1.2.1
         run: ./scripts/build_app.sh
 
       - name: Build and verify the DMG
         env:
-          VERSION: 1.2.0
+          VERSION: 1.2.1
         run: ./scripts/build_dmg.sh
 
       - name: Upload the DMG artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Shixu-1.2.0-macOS-universal
+          name: Shixu-1.2.1-macOS-universal
           path: |
-            dist/Shixu-1.2.0-macOS-universal.dmg.sha256
-            dist/Shixu-1.2.0-macOS-universal.dmg
+            dist/Shixu-1.2.1-macOS-universal.dmg.sha256
+            dist/Shixu-1.2.1-macOS-universal.dmg
           if-no-files-found: error

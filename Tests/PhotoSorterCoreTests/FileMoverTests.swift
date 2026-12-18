@@ -466,4 +466,49 @@ import Testing
             ))
         }
     }
+
+    @Test func undoRecreatesDeletedSourceDirectoriesAndRestoresXMP() throws {
+        try withTemporaryDirectory { directory in
+            let tripDirectory = directory.appendingPathComponent("trip", isDirectory: true)
+            let sourceDirectory = tripDirectory.appendingPathComponent("day1", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: sourceDirectory,
+                withIntermediateDirectories: true
+            )
+            try writeFixture("IMG_20240501_100000.ARW", content: "raw", in: sourceDirectory)
+            try writeFixture("IMG_20240501_100000.xmp", content: "xmp", in: sourceDirectory)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+            let result = try FileMover.execute(plan)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: sourceDirectory.path).isEmpty)
+
+            // Simulate the user deleting the now-empty source folders.
+            try FileManager.default.removeItem(at: sourceDirectory)
+            try FileManager.default.removeItem(at: tripDirectory)
+            #expect(!FileManager.default.fileExists(atPath: sourceDirectory.path))
+
+            let undoResult = try FileMover.undo(result)
+
+            #expect(undoResult.recreatedCount == 2)
+            #expect(undoResult.recreatedDirectoryURLs.map(\.lastPathComponent)
+                == ["trip", "day1"])
+            #expect(try String(
+                contentsOf: sourceDirectory.appendingPathComponent("IMG_20240501_100000.ARW"),
+                encoding: .utf8
+            ) == "raw")
+            #expect(try String(
+                contentsOf: sourceDirectory.appendingPathComponent("IMG_20240501_100000.xmp"),
+                encoding: .utf8
+            ) == "xmp")
+            #expect(undoResult.restoredXMPCount == 1)
+            #expect(result.createdDirectoryURLs.allSatisfy {
+                !FileManager.default.fileExists(atPath: $0.path)
+            })
+        }
+    }
 }

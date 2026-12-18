@@ -603,6 +603,90 @@ private let datesAcrossTwoYears16 = [
         }
     }
 
+    @Test func newlyAddedDatesJoinExistingMonthHierarchy() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesInJanuary16, in: directory)
+            let firstPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            _ = try FileMover.execute(firstPlan)
+
+            let newSource = directory.appendingPathComponent("新照片", isDirectory: true)
+            try FileManager.default.createDirectory(at: newSource, withIntermediateDirectories: true)
+            try writeFixture("IMG_20240120_120000.JPG", in: newSource)
+
+            let secondPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(secondPlan.groups.count == 1)
+            #expect(secondPlan.movableCount == 1)
+            #expect(secondPlan.groups.first?.relativeDirectoryPath
+                == "01月/2024-01-20 00.00 - 2024-01-21 00.00")
+        }
+    }
+
+    @Test func newlyAddedDatesJoinExistingYearHierarchy() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesAcrossSevenMonths16, in: directory)
+            let firstPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            _ = try FileMover.execute(firstPlan)
+
+            let newSource = directory.appendingPathComponent("新照片", isDirectory: true)
+            try FileManager.default.createDirectory(at: newSource, withIntermediateDirectories: true)
+            try writeFixture("IMG_20240120_120000.JPG", in: newSource)
+            try writeFixture("IMG_20240805_120000.JPG", in: newSource)
+
+            let secondPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(secondPlan.groups.count == 2)
+            #expect(secondPlan.groups.map(\.relativeDirectoryPath) == [
+                "2024/01月/2024-01-20 00.00 - 2024-01-21 00.00",
+                "2024/08月/2024-08-05 00.00 - 2024-08-06 00.00"
+            ])
+        }
+    }
+
+    @Test func newlyAddedDateUsesExistingLegacyMonthDirectory() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesInJanuary16, in: directory)
+            let firstPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            _ = try FileMover.execute(firstPlan)
+            let modernMonth = directory.appendingPathComponent("01月", isDirectory: true)
+            let legacyMonth = directory.appendingPathComponent("一月", isDirectory: true)
+            try FileManager.default.moveItem(at: modernMonth, to: legacyMonth)
+
+            let newSource = directory.appendingPathComponent("新照片", isDirectory: true)
+            try FileManager.default.createDirectory(at: newSource, withIntermediateDirectories: true)
+            try writeFixture("IMG_20240120_120000.JPG", in: newSource)
+
+            let secondPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            #expect(secondPlan.groups.first?.relativeDirectoryPath
+                == "一月/2024-01-20 00.00 - 2024-01-21 00.00")
+            #expect(!FileManager.default.fileExists(atPath: modernMonth.path))
+        }
+    }
+
     @Test func ordinaryFoldersNamedLikeAYearOrMonthAreStillScanned() throws {
         try withTemporaryDirectory { directory in
             let yearFolder = directory.appendingPathComponent("2024", isDirectory: true)
