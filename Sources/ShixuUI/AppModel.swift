@@ -41,7 +41,9 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var result: MoveResult?
     @Published public private(set) var isScanning = false
     @Published public private(set) var isSorting = false
+    @Published public private(set) var isUndoing = false
     @Published public var errorMessage: String?
+    @Published public var undoCompletionMessage: String?
     @Published public private(set) var choice: IntervalChoice
     @Published public private(set) var customMinutes: Int
     @Published public var expandedGroupIDs: Set<Date> = []
@@ -83,6 +85,12 @@ public final class AppModel: ObservableObject {
         choice.fixedMinutes ?? customMinutes
     }
 
+    public var isBusy: Bool { isSorting || isUndoing }
+
+    public var canUndo: Bool {
+        result != nil && !isBusy && !isScanning
+    }
+
     public var intervalSummary: String {
         let minutes = intervalMinutes
         if minutes % 1440 == 0 {
@@ -97,10 +105,10 @@ public final class AppModel: ObservableObject {
     // MARK: - Folder selection
 
     public func chooseFolder() {
-        guard !isSorting else { return }
+        guard !isBusy else { return }
         let panel = NSOpenPanel()
         panel.title = "选择要整理的文件夹"
-        panel.message = "选择包含照片等文件的文件夹。只处理此文件夹根目录中的文件。"
+        panel.message = "选择包含照片的大文件夹。会递归扫描所有子目录；根目录中已生成的时间文件夹会跳过。"
         panel.prompt = "选择文件夹"
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
@@ -115,7 +123,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func selectFolder(_ url: URL) {
-        guard !isSorting else { return }
+        guard !isBusy else { return }
         let normalized = url.standardizedFileURL
         guard isPlainDirectory(normalized) else {
             errorMessage = "请拖入或选择一个普通的文件夹，而不是应用程序、文件包或单个文件。"
@@ -129,6 +137,7 @@ public final class AppModel: ObservableObject {
         result = nil
         expandedGroupIDs = []
         errorMessage = nil
+        undoCompletionMessage = nil
         startScan(folder: normalized, intervalMinutes: intervalMinutes, debounce: false)
     }
 
@@ -143,7 +152,7 @@ public final class AppModel: ObservableObject {
     // MARK: - Drop handling
 
     public func acceptDrop(providers: [NSItemProvider]) -> Bool {
-        guard !isSorting else { return false }
+        guard !isBusy else { return false }
         guard providers.count == 1, let provider = providers.first,
               provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else {
             errorMessage = providers.count > 1
@@ -184,7 +193,7 @@ public final class AppModel: ObservableObject {
     // MARK: - Interval settings
 
     public func setChoice(_ newChoice: IntervalChoice) {
-        guard newChoice != choice, !isSorting else { return }
+        guard newChoice != choice, !isBusy else { return }
         choice = newChoice
         defaults.set(newChoice.rawValue, forKey: Self.choiceKey)
         rescan(debounce: false)
@@ -195,7 +204,7 @@ public final class AppModel: ObservableObject {
             max(newValue, GroupingSchedule.allowedMinutes.lowerBound),
             GroupingSchedule.allowedMinutes.upperBound
         )
-        guard clamped != customMinutes, !isSorting else { return }
+        guard clamped != customMinutes, !isBusy else { return }
         customMinutes = clamped
         defaults.set(clamped, forKey: Self.customMinutesKey)
         if choice == .custom {
@@ -206,7 +215,7 @@ public final class AppModel: ObservableObject {
     // MARK: - Scanning and sorting
 
     public func rescan(debounce: Bool = false) {
-        guard let folderURL, !isSorting else { return }
+        guard let folderURL, !isBusy else { return }
         scanTask?.cancel()
         scanGeneration += 1
         startScan(
@@ -217,7 +226,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func reloadCurrentFolder() {
-        guard !isSorting, folderURL != nil else { return }
+        guard !isBusy, folderURL != nil else { return }
         result = nil
         errorMessage = nil
         plan = nil
@@ -271,11 +280,12 @@ public final class AppModel: ObservableObject {
     }
 
     public func startSorting() {
-        guard !isSorting, !isScanning, let currentPlan = plan, !currentPlan.isEmpty else {
+        guard !isBusy, !isScanning, let currentPlan = plan, !currentPlan.isEmpty else {
             return
         }
         let generation = scanGeneration
         isSorting = true
+        undoCompletionMessage = nil
 
         Task { [weak self] in
             do {
@@ -299,8 +309,39 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// Reverses only the most recent successful sort shown on the completion
+    /// page. It restores the exact original paths and removes time folders
+    /// created by that sort when they are empty. Nothing is overwritten.
+    public func undoLastSort() {
+        guard let currentResult = result, !isBusy, !isScanning else { return }
+        let generation = scanGeneration
+        isUndoing = true
+
+        Task { [weak self] in
+            do {
+                let undoResult = try await Task.detached(priority: .userInitiated) {
+                    try FileMover.undo(currentResult)
+                }.value
+                guard let self, self.scanGeneration == generation else { return }
+                self.isUndoing = false
+                self.result = nil
+                self.expandedGroupIDs = []
+                self.undoCompletionMessage = Self.undoSummary(undoResult)
+                self.rescan(debounce: false)
+            } catch {
+                guard let self else { return }
+                self.isUndoing = false
+                self.errorMessage = Self.message(for: error)
+            }
+        }
+    }
+
     public func clearError() {
         errorMessage = nil
+    }
+
+    public func clearUndoCompletion() {
+        undoCompletionMessage = nil
     }
 
     public func revealInFinder() {
@@ -320,5 +361,13 @@ public final class AppModel: ObservableObject {
 
     private static func message(for error: Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    private static func undoSummary(_ result: UndoResult) -> String {
+        let removed = result.removedDirectoryURLs.count
+        let folderText = removed > 0
+            ? "，并移除了 \(removed) 个本次新建的空文件夹"
+            : ""
+        return "已撤回刚才的整理：\(result.restoredCount) 个文件已回到原来的位置\(folderText)。"
     }
 }

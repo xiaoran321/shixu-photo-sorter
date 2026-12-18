@@ -20,9 +20,16 @@ public struct ContentView: View {
             .padding(.horizontal, 26)
             .padding(.top, 14)
             .padding(.bottom, 22)
+            .alert("已撤回刚才的整理", isPresented: undoCompletionBinding) {
+                Button("好") {
+                    model.clearUndoCompletion()
+                }
+            } message: {
+                Text(model.undoCompletionMessage ?? "")
+            }
 
-            if model.isSorting {
-                SortingOverlay()
+            if model.isBusy {
+                SortingOverlay(isUndoing: model.isUndoing)
                     .transition(.opacity)
             }
         }
@@ -42,6 +49,7 @@ public struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.16), value: model.isDropTargeted)
         .animation(.easeInOut(duration: 0.16), value: model.isSorting)
+        .animation(.easeInOut(duration: 0.16), value: model.isUndoing)
         .sheet(isPresented: $rulesState.value) {
             RulesView()
         }
@@ -94,6 +102,17 @@ public struct ContentView: View {
             set: { isPresented in
                 if !isPresented {
                     model.clearError()
+                }
+            }
+        )
+    }
+
+    private var undoCompletionBinding: Binding<Bool> {
+        Binding(
+            get: { model.undoCompletionMessage != nil },
+            set: { isPresented in
+                if !isPresented {
+                    model.clearUndoCompletion()
                 }
             }
         )

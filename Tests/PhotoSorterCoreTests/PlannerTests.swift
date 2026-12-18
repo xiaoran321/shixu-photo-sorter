@@ -193,21 +193,114 @@ import Testing
         }
     }
 
-    @Test func onlyRootRegularFilesAreConsidered() throws {
+    @Test func recursivelyScansSubfoldersWhileSkippingGeneratedTimeFolders() throws {
         try withTemporaryDirectory { directory in
-            let child = directory.appendingPathComponent("Already sorted", isDirectory: true)
-            try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
-            try writeFixture("IMG_20200101_000000.JPG", in: child)
+            let firstCamera = directory.appendingPathComponent("100LEICA", isDirectory: true)
+            let dayOne = firstCamera.appendingPathComponent("Day 1", isDirectory: true)
+            let secondCamera = directory.appendingPathComponent("106LEICA", isDirectory: true)
+            let nestedTimeLookingFolder = firstCamera
+                .appendingPathComponent("2024-04-01 00.00 - 2024-04-01 01.00", isDirectory: true)
+            for child in [firstCamera, dayOne, secondCamera, nestedTimeLookingFolder] {
+                try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            }
+
+            try writeFixture("IMG_20240501_090000.ARW", in: directory)
+            try writeFixture("IMG_20240501_100000.JPG", in: firstCamera)
+            try writeFixture("IMG_20240501_100500.JPG", in: dayOne)
+            try writeFixture("IMG_20240401_000500.JPG", in: nestedTimeLookingFolder)
+            try writeFixture("notes.txt", in: secondCamera)
+
+            // A root-level folder with the generated name format is treated as
+            // already sorted and skipped together with its whole subtree.
+            let alreadySorted = directory
+                .appendingPathComponent("2024-05-01 08.00 - 2024-05-01 09.00", isDirectory: true)
+            try FileManager.default.createDirectory(at: alreadySorted, withIntermediateDirectories: true)
+            try writeFixture("already-sorted.jpg", in: alreadySorted)
+
+            // Hidden files and hidden folders are not considered.
             try writeFixture(".IMG_20240501_100000.JPG", in: directory)
+            let hiddenFolder = directory.appendingPathComponent(".hidden", isDirectory: true)
+            try FileManager.default.createDirectory(at: hiddenFolder, withIntermediateDirectories: true)
+            try writeFixture("IMG_20200101_000000.JPG", in: hiddenFolder)
 
             let plan = try Planner.makePlan(
                 folderURL: directory,
                 intervalMinutes: 60,
                 timeZone: shanghai
             )
-            #expect(plan.groups.isEmpty)
-            #expect(plan.unclassified.isEmpty)
-            #expect(plan.scannedFileCount == 0)
+
+            #expect(plan.movableCount == 4)
+            #expect(plan.scannedFileCount == 5)
+            #expect(plan.groups.map(\.directoryName) == [
+                "2024-04-01 00.00 - 2024-04-01 01.00",
+                "2024-05-01 09.00 - 2024-05-01 10.00",
+                "2024-05-01 10.00 - 2024-05-01 11.00"
+            ])
+            #expect(plan.unclassified.map(\.displayPath) == ["106LEICA/notes.txt"])
+
+            let moves = plan.groups.flatMap(\.moves)
+            #expect(moves.first { $0.filename == "IMG_20240501_090000.ARW" }?.sourceRelativePath
+                == "IMG_20240501_090000.ARW")
+            #expect(moves.first { $0.filename == "IMG_20240501_100000.JPG" }?.sourceRelativePath
+                == "100LEICA/IMG_20240501_100000.JPG")
+            #expect(moves.first { $0.filename == "IMG_20240501_100500.JPG" }?.sourceRelativePath
+                == "100LEICA/Day 1/IMG_20240501_100500.JPG")
+            #expect(moves.contains { $0.filename == "already-sorted.jpg" } == false)
+
+            // Destination folders stay at the selected folder's root.
+            #expect(plan.groups.allSatisfy {
+                $0.directoryURL.deletingLastPathComponent() == directory.standardizedFileURL
+            })
+        }
+    }
+
+    @Test func duplicateNamesAcrossSubfoldersGetDeterministicSuffixes() throws {
+        try withTemporaryDirectory { directory in
+            let first = directory.appendingPathComponent("100LEICA", isDirectory: true)
+            let second = directory.appendingPathComponent("106LEICA", isDirectory: true)
+            for child in [first, second] {
+                try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+            }
+            try writeFixture("IMG_20240501_100000.JPG", content: "first", in: first)
+            try writeFixture("IMG_20240501_100000.JPG", content: "second", in: second)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            let moves = try #require(plan.groups.first?.moves)
+            #expect(moves.map(\.sourceRelativePath) == [
+                "100LEICA/IMG_20240501_100000.JPG",
+                "106LEICA/IMG_20240501_100000.JPG"
+            ])
+            #expect(moves.map(\.destinationFilename) == [
+                "IMG_20240501_100000.JPG",
+                "IMG_20240501_100000 (2).JPG"
+            ])
+            #expect(moves.map(\.wasRenamed) == [false, true])
+            #expect(plan.renamedCount == 1)
+        }
+    }
+
+    @Test func symbolicLinksAreNotTraversed() throws {
+        try withTemporaryDirectory { directory in
+            let real = directory.appendingPathComponent("real", isDirectory: true)
+            try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+            try writeFixture("IMG_20240501_100000.JPG", in: real)
+            let link = directory.appendingPathComponent("linked-folder")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            #expect(plan.movableCount == 1)
+            #expect(plan.unclassified.first?.filename == "linked-folder")
+            #expect(plan.unclassified.first?.reason == .symbolicLink)
         }
     }
 

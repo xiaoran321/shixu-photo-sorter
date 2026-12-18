@@ -85,6 +85,152 @@ import Testing
                         .path
                 )
             )
+
+            let undoResult = try FileMover.undo(result)
+            #expect(undoResult.restoredCount == 1)
+            #expect(undoResult.removedDirectoryURLs.count == 1)
+            #expect(FileManager.default.fileExists(atPath: source.path))
+            #expect(!FileManager.default.fileExists(
+                atPath: directory
+                    .appendingPathComponent("2024-05-02 09.00 - 2024-05-02 10.00")
+                    .path
+            ))
+        }
+    }
+
+    @Test func undoRestoresNestedDuplicatesAndRemovesNewFolders() throws {
+        try withTemporaryDirectory { directory in
+            let firstFolder = directory.appendingPathComponent("100LEICA", isDirectory: true)
+            let secondFolder = directory.appendingPathComponent("106LEICA", isDirectory: true)
+            for folder in [firstFolder, secondFolder] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            let firstSource = try writeFixture(
+                "IMG_20240501_100000.JPG",
+                content: "first",
+                in: firstFolder
+            )
+            let secondSource = try writeFixture(
+                "IMG_20240501_100000.JPG",
+                content: "second",
+                in: secondFolder
+            )
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            let result = try FileMover.execute(plan)
+            let group = try #require(plan.groups.first)
+            #expect(result.movedCount == 2)
+            #expect(result.moved.map(\.destination.lastPathComponent) == [
+                "IMG_20240501_100000.JPG",
+                "IMG_20240501_100000 (2).JPG"
+            ])
+            #expect(result.createdDirectoryURLs == [group.directoryURL])
+
+            let undoResult = try FileMover.undo(result)
+
+            #expect(undoResult.restoredCount == 2)
+            #expect(undoResult.removedDirectoryURLs == [group.directoryURL])
+            #expect(!FileManager.default.fileExists(atPath: group.directoryURL.path))
+            #expect(try String(contentsOf: firstSource, encoding: .utf8) == "first")
+            #expect(try String(contentsOf: secondSource, encoding: .utf8) == "second")
+            #expect(FileManager.default.fileExists(atPath: firstFolder.path))
+            #expect(FileManager.default.fileExists(atPath: secondFolder.path))
+        }
+    }
+
+    @Test func undoRefusesWhenAnOriginalPathIsOccupied() throws {
+        try withTemporaryDirectory { directory in
+            let cameraFolder = directory.appendingPathComponent("100LEICA", isDirectory: true)
+            try FileManager.default.createDirectory(at: cameraFolder, withIntermediateDirectories: true)
+            try writeFixture("IMG_20240501_100000.ARW", content: "source", in: cameraFolder)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+            let result = try FileMover.execute(plan)
+            let destination = try #require(result.moved.first?.destination)
+            let blocker = try writeFixture(
+                "IMG_20240501_100000.ARW",
+                content: "blocker",
+                in: cameraFolder
+            )
+
+            do {
+                _ = try FileMover.undo(result)
+                Issue.record("Expected undo to refuse an occupied original path")
+            } catch let error as SortMoveError {
+                #expect(error.reason.contains("已被同名项目占用"))
+                #expect(error.rollbackFailures.isEmpty)
+            } catch {
+                Issue.record("Unexpected error type: \(error)")
+            }
+
+            #expect(try String(contentsOf: blocker, encoding: .utf8) == "blocker")
+            #expect(FileManager.default.fileExists(atPath: destination.path))
+            #expect(FileManager.default.fileExists(atPath: destination.deletingLastPathComponent().path))
+        }
+    }
+
+    @Test func undoRefusesAllMovesWhenOneSortedFileIsMissing() throws {
+        try withTemporaryDirectory { directory in
+            try writeFixture("IMG_20240501_100000.ARW", content: "first", in: directory)
+            try writeFixture("IMG_20240501_100500.ARW", content: "second", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+            let result = try FileMover.execute(plan)
+            let groupDirectory = try #require(plan.groups.first?.directoryURL)
+            try FileManager.default.removeItem(at: result.moved[0].destination)
+
+            do {
+                _ = try FileMover.undo(result)
+                Issue.record("Expected undo to fail when a sorted file is missing")
+            } catch let error as SortMoveError {
+                #expect(error.reason.contains("已不存在"))
+                #expect(error.rollbackFailures.isEmpty)
+            } catch {
+                Issue.record("Unexpected error type: \(error)")
+            }
+
+            // Preflight aborts the whole undo, so the other file is still sorted.
+            #expect(FileManager.default.fileExists(atPath: result.moved[1].destination.path))
+            #expect(!FileManager.default.fileExists(atPath: result.moved[1].source.path))
+            #expect(FileManager.default.fileExists(atPath: groupDirectory.path))
+        }
+    }
+
+    @Test func undoLeavesPreexistingFolderAndExistingFileUntouched() throws {
+        try withTemporaryDirectory { directory in
+            let sourceName = "IMG_20240501_100000.ARW"
+            let source = try writeFixture(sourceName, content: "source", in: directory)
+            let groupName = "2024-05-01 10.00 - 2024-05-01 11.00"
+            let groupDirectory = directory.appendingPathComponent(groupName, isDirectory: true)
+            try FileManager.default.createDirectory(at: groupDirectory, withIntermediateDirectories: true)
+            let existing = try writeFixture(sourceName, content: "existing", in: groupDirectory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+            let result = try FileMover.execute(plan)
+            let movedDestination = try #require(result.moved.first?.destination)
+            #expect(result.createdDirectoryURLs.isEmpty)
+
+            let undoResult = try FileMover.undo(result)
+
+            #expect(undoResult.removedDirectoryURLs.isEmpty)
+            #expect(FileManager.default.fileExists(atPath: groupDirectory.path))
+            #expect(FileManager.default.fileExists(atPath: existing.path))
+            #expect(try String(contentsOf: existing, encoding: .utf8) == "existing")
+            #expect(!FileManager.default.fileExists(atPath: movedDestination.path))
+            #expect(try String(contentsOf: source, encoding: .utf8) == "source")
         }
     }
 

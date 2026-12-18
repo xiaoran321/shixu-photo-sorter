@@ -2,7 +2,7 @@
   <img src="docs/icon-1024.png" width="136" alt="时序应用图标">
   <h1>时序 · Shixu</h1>
   <p><strong>把相机原片，按拍摄时刻归位。</strong></p>
-  <p>把文件夹拖入窗口，优先按文件名里的日期与时间建立时间子文件夹；<br>文件名没有有效时间时，再读取图片 EXIF。</p>
+  <p>把大文件夹拖入窗口，递归扫描所有子目录中的照片，<br>优先按文件名、没有时按 EXIF 时间建立时间子文件夹；整理完成后可撤回。</p>
   <p>原生 macOS 应用 · Apple 芯片与 Intel · 数据只在本机处理</p>
   <p><a href="https://github.com/xiaoran321/shixu-photo-sorter/releases/latest"><strong>下载最新版 DMG</strong></a> · <a href="https://github.com/xiaoran321/shixu-photo-sorter">GitHub 仓库</a> · <a href="https://github.com/xiaoran321/shixu-photo-sorter/issues">反馈问题</a></p>
   <p><a href="https://github.com/xiaoran321/shixu-photo-sorter/actions/workflows/ci.yml"><img src="https://github.com/xiaoran321/shixu-photo-sorter/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a></p>
@@ -18,7 +18,9 @@
 - **文件名优先，EXIF 回退**：先用文件名里的有效时间；没有时依次读取 EXIF 的 `DateTimeOriginal`、`DateTimeDigitized` 和 TIFF `DateTime`。预览会标明每个文件实际使用了哪种来源。
 - **间隔可选**：1 小时、6 小时、12 小时、1 天，或者 1–1440 分钟的自定义间隔。
 - **名称有依据**：子文件夹以窗口的起止时间命名，例如 `2024-05-01 10.00 - 2024-05-01 11.00`。
-- **只在根目录整理**：只处理所选文件夹根目录中的普通文件，不进入已有子文件夹。
+- **递归扫描子目录**：拖入大文件夹后，自动扫描它和所有子目录中的普通文件；来自不同相机的照片统一移动到所选文件夹根目录下的时间文件夹。
+- **不重复整理已分类文件夹**：根目录中名称形如 `YYYY-MM-DD HH.mm - YYYY-MM-DD HH.mm` 的时间文件夹会被视为已整理并整体跳过；更深层的同名目录仍会扫描。
+- **撤回刚完成的整理**：完成页提供“撤回本次整理”，把文件移回原路径，并移除本次新建且已空的文件夹。只保留当前完成页的最近一次整理；原位置被占用或文件缺失时会停止，不覆盖任何文件。
 - **不会悄悄覆盖**：目标位置有同名文件时，新移入的文件自动使用 `文件名 (2).扩展名`、`文件名 (3).扩展名`。
 - **可恢复的失败处理**：移动中途出错时，程序会尝试把本次已经移动的文件放回原位，并报告未能恢复的项目。
 - **本地处理**：不联网、不上传文件；图片元数据只用 macOS 自带的 ImageIO 在本机读取。
@@ -27,11 +29,11 @@
 
 **系统要求**：macOS 13 或更新版本；Universal 版本支持 Apple 芯片与 Intel Mac。
 
-1. 从 [v1.1.0 发布页](https://github.com/xiaoran321/shixu-photo-sorter/releases/tag/v1.1.0) 下载 [Shixu-1.1.0-macOS-universal.dmg](https://github.com/xiaoran321/shixu-photo-sorter/releases/download/v1.1.0/Shixu-1.1.0-macOS-universal.dmg)，同页也提供 `Shixu-1.1.0-macOS-universal.dmg.sha256`。
+1. 从 [v1.2.0 发布页](https://github.com/xiaoran321/shixu-photo-sorter/releases/tag/v1.2.0) 下载 [Shixu-1.2.0-macOS-universal.dmg](https://github.com/xiaoran321/shixu-photo-sorter/releases/download/v1.2.0/Shixu-1.2.0-macOS-universal.dmg)，同页也提供 `Shixu-1.2.0-macOS-universal.dmg.sha256`。
 2. 打开 DMG，把“时序”拖入 Applications（应用程序）文件夹。
 3. 推出磁盘映像，从“应用程序”或启动台打开“时序”。
 
-本次 v1.1.0 的 SHA-256：`8607f8c498a686b0e020fab2e251a092d7367a5baccab201fd63901ff9d37a96`。
+本次 v1.2.0 的 SHA-256：`42f43da347696630d766efdb6c8b366e40894fa1953d093bc94f468e75051e06`。
 
 ### 关于首次打开时的安全提示
 
@@ -46,7 +48,7 @@
 
 ## 使用方法
 
-1. 把一个文件夹拖入窗口，或点击“选择文件夹…”。
+1. 把包含子目录的大文件夹拖入窗口，或点击“选择文件夹…”。
 2. 在“分类间隔”里选择预设，或选择“自定义”并输入分钟数（1–1440）。
 3. 查看“整理预览”：
    - 展开任一文件夹行，可以看到将移入的文件名、时间以及来源（文件名，或 EXIF 拍摄/数字化/修改时间）。
@@ -54,9 +56,41 @@
    - 无法识别的文件会列在“留在原处”区域，可以展开查看原因。
 4. 如果更改了分类间隔，预览会重新计算。
 5. 点击“整理 N 个文件”，阅读确认提示，再点击“移动 N 个文件”。
-6. 完成后可点击“在访达中查看”。想整理另一个文件夹，可以直接拖入新文件夹，或点击“整理其他文件夹…”。
+6. 完成后可以：
+   - 点击“撤回本次整理”并确认，文件会沿原路径移回，并移走本次新建且已空的文件夹。
+   - 点击“在访达中查看”核对分类结果。
+   - 点击“整理其他文件夹…”，或直接拖入另一个大文件夹。
 
 预览阶段不会创建目录或移动文件；按下最终确认按钮后才开始移动。
+
+## 子目录、分类位置与撤回
+
+拖入的文件夹被视为**根目录**。应用会递归扫描根目录和所有子目录中的普通文件，但分类目标始终位于根目录下，例如：
+
+```text
+照片 leica/                         ← 拖入这个根目录
+├── 100LEICA/
+│   ├── IMG_20240501_100000.JPG
+│   └── IMG_0001.JPG               ← 文件名没时间时使用 EXIF
+├── 106LEICA/
+│   └── IMG_20240501_100000.JPG    ← 同名文件，自动改为 (2)
+├── 2024-05-01 10.00 - 2024-05-01 11.00/   ← 根目录时间文件夹，已整理则跳过
+└── … 其他普通子目录也会继续扫描
+```
+
+整理后，文件会进入根目录的时间文件夹，例如 `照片 leica/2024-05-01 10.00 - 2024-05-01 11.00/`。同一个时间窗口里来自不同子目录的同名文件会自动变成 `文件名 (2).扩展名`、`文件名 (3).扩展名`，不会覆盖。原位置被清空的普通子文件夹会保留，不会被删除。
+
+根目录中名称完全符合 `YYYY-MM-DD HH.mm - YYYY-MM-DD HH.mm` 的目录（包括其全部下级内容）会被视为已经整理过，并在扫描时整体跳过。这个规则也适用于用户自己创建的同名目录；如果它不是时间文件夹，请先改名。更深层子目录中的同名文件夹不受此规则影响，仍会被扫描。
+
+### 撤回本次整理
+
+成功整理后，完成页会出现“撤回本次整理”按钮：
+
+- 把所有已移动的文件沿**精确的原路径**移回，包括原来的子目录。
+- 只移除由本次整理新建且已经变空的根目录时间文件夹；原本存在的文件夹、仍然非空的文件夹、原位置的子目录都会保留。
+- 撤回前会先检查全部文件：如果整理后的文件已不存在/不再是普通文件，原位置被同名项目占用，或原来的子文件夹已不存在，撤回会停止，不覆盖任何文件，已整理的文件保持原位。
+- 如果撤回过程中移动失败，会尝试把已经移回的文件恢复到整理后的位置，并报告需要手动核对的项目。
+- 撤回入口只对**当前完成页的最近一次成功整理**有效；重新选择文件夹或退出应用后不可用。没有跨重启的多级撤销历史。
 
 ## 时间从哪里来：文件名优先，EXIF 回退
 
@@ -119,20 +153,21 @@
 
 ## 安全边界与恢复
 
-- **范围**：只扫描所选文件夹根目录；已有子文件夹不进入；以点开头的隐藏文件不处理；符号链接和无法识别的文件留在原处。
+- **范围**：递归扫描所选文件夹及其所有子目录。以点开头的隐藏文件和目录不处理，软件包不进入，符号链接不跟随（留在原处）；根目录中名称符合 `YYYY-MM-DD HH.mm - YYYY-MM-DD HH.mm` 的目录视为已整理并跳过。
 - **移动**：使用文件移动，不复制。原文件名不变，只有重名时才加序号。
 - **不覆盖**：预览与执行时都会检查同名目标；如果目标文件夹名被一个普通文件占用，预览会报告问题并停止。
 - **执行失败**：本次已经移动的文件会尽量按相反顺序移回原处；由本次新建且已变空的文件夹会移除。如果外部程序同时在改动文件，自动恢复也可能失败，错误提示会列出需要手动核对的位置。
-- **没有内置撤销**：当前版本不记录可一键撤销的历史。开始前建议先备份相机原片；如果需要对整理结果再次归位，目前只能在访达中手动移动或另备副本。
+- **撤回**：可在完成页撤回当前这一次成功整理；规则与限制见上文“子目录、分类位置与撤回”。
 - **隐私**：没有网络请求，不上传文件名、图片内容或 EXIF；时间信息仅在本机用于分组。
 
 ## 已知限制与下一步
 
-本轮已实现“文件名时间优先，图片 EXIF 时间回退”的分组：
+本轮已实现“递归扫描所有子目录、文件名时间优先、EXIF 时间回退、撤回当前整理”：
 
 - 暂不按相机、镜头、焦段等信息继续细分。
-- 不递归处理已有子文件夹；不会把文件从其他位置自动归集进来。
-- 不提供内置撤销或历史记录。
+- 撤回入口只在当前完成页有效；重新选择文件夹或退出应用后不能撤回，也不提供多级撤销/重做。
+- 原位置的空子目录在整理和撤回后都会保留；不会把文件从所选大文件夹以外自动归集进来。
+- 根目录中名称符合已生成时间文件夹格式的目录会被整体跳过，即使它不是本应用生成的。
 - EXIF 能否读取取决于 macOS ImageIO 对图片/RAW 格式的支持；无法读取的文件若文件名也没有时间，会留在原处。
 - 发布包未使用 Developer ID 签名或公证，首次启动可能需要在系统设置中确认。
 
@@ -147,15 +182,15 @@ git clone https://github.com/xiaoran321/shixu-photo-sorter.git
 cd shixu-photo-sorter
 
 swift test                         # 核心分类、文件移动与界面模型测试
-VERSION=1.1.0 ./scripts/build_app.sh   # 构建 Universal .app，临时签名并校验
-VERSION=1.1.0 ./scripts/build_dmg.sh   # 生成、挂载并校验 DMG 与 SHA-256
+VERSION=1.2.0 ./scripts/build_app.sh   # 构建 Universal .app，临时签名并校验
+VERSION=1.2.0 ./scripts/build_dmg.sh   # 生成、挂载并校验 DMG 与 SHA-256
 ```
 
 构建产物：
 
 - 应用：`.build/release-bundle/时序.app`
-- 磁盘映像：`dist/Shixu-1.1.0-macOS-universal.dmg`
-- 校验文件：`dist/Shixu-1.1.0-macOS-universal.dmg.sha256`
+- 磁盘映像：`dist/Shixu-1.2.0-macOS-universal.dmg`
+- 校验文件：`dist/Shixu-1.2.0-macOS-universal.dmg.sha256`
 
 生成应用图标（可选，需要安装了 Pillow 的 Python）：
 
@@ -174,7 +209,7 @@ TZ=Asia/Shanghai swift run SnapshotTool ready /path/to/demo-folder /private/tmp/
 
 | 路径 | 作用 |
 | --- | --- |
-| `Sources/PhotoSorterCore/` | 文件名与 EXIF 时间解析、窗口切分、只读预览规划、移动与失败恢复 |
+| `Sources/PhotoSorterCore/` | 文件名与 EXIF 时间解析、递归扫描与只读预览、时间窗口、移动、撤回与失败恢复 |
 | `Sources/ShixuUI/` | SwiftUI 界面、拖放处理、预览/执行状态模型 |
 | `Sources/Shixu/` | 应用入口 |
 | `Tests/PhotoSorterCoreTests/` | 解析、边界、时区、冲突、移动与回滚测试 |
@@ -189,7 +224,7 @@ TZ=Asia/Shanghai swift run SnapshotTool ready /path/to/demo-folder /private/tmp/
 
 ```text
 swift test
-Test run with 45 tests: 38 core tests + 7 UI model tests, all passed.
+Test run with 53 tests: 44 core tests + 9 UI model tests, all passed.
 ```
 
 GitHub Actions 的持续集成配置位于 `.github/workflows/ci.yml`。

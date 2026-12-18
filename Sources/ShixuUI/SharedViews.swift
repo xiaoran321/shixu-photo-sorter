@@ -118,6 +118,8 @@ struct PreviewUnavailableView: View {
 }
 
 struct SortingOverlay: View {
+    let isUndoing: Bool
+
     var body: some View {
         ZStack {
             Color.black.opacity(0.18)
@@ -125,9 +127,13 @@ struct SortingOverlay: View {
             VStack(spacing: 13) {
                 ProgressView()
                     .controlSize(.large)
-                Text("正在移动文件…")
+                Text(isUndoing ? "正在撤回整理…" : "正在移动文件…")
                     .font(.headline)
-                Text("完成后会显示整理结果，请不要关闭窗口。")
+                Text(
+                    isUndoing
+                        ? "正在把文件移回原位置，请不要关闭窗口。"
+                        : "完成后会显示整理结果，请不要关闭窗口。"
+                )
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

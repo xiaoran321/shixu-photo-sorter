@@ -37,9 +37,9 @@ struct ReadyView: View {
     private var confirmationMessage: String {
         let current = model.plan ?? plan
         return """
-        将把 \(current.movableCount) 个文件移动到 \(current.groups.count) 个时间文件夹中。这是移动，不是复制；根目录中的原文件会出现在对应文件夹内。
+        将把 \(current.movableCount) 个文件移动到 \(current.groups.count) 个时间文件夹中。这是移动，不是复制；来自根目录和各个子目录的文件都会出现在对应的时间文件夹内。
 
-        不会覆盖已有文件；重名文件会自动加序号。无法识别的文件留在原处。当前版本没有内置撤销，请确认预览后再继续。
+        不会覆盖已有文件；重名文件会自动加序号。无法识别的文件留在原处。整理完成后可在完成页撤回这一次整理，但撤回只对当前完成页有效，请确认预览后再继续。
         """
     }
 }
@@ -278,7 +278,7 @@ private struct PreviewCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("整理预览")
                     .font(.system(size: 14, weight: .semibold))
-                Text("\(plan.groups.count) 个时间文件夹 · \(plan.movableCount) 个文件")
+                Text("\(plan.groups.count) 个时间文件夹 · \(plan.movableCount) 个文件 · 已扫描子目录")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -304,7 +304,7 @@ private struct PreviewCard: View {
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(PlainPressButtonStyle())
-                .help("重新读取根目录中当前的文件")
+                .help("重新扫描当前文件夹及其所有子目录")
             }
         }
         .padding(.horizontal, 16)
@@ -369,7 +369,7 @@ private struct PreviewCard: View {
             parts.append("\(plan.renamedCount) 个重名文件自动加序号")
         }
         let prefix = parts.isEmpty ? "" : parts.joined(separator: "；") + "；"
-        return prefix + "只移动，不复制；无法识别的文件留在原处。当前版本没有内置撤销。"
+        return prefix + "只移动，不复制；无法识别的文件留在原处。完成后可在完成页撤回本次整理。"
     }
 }
 
@@ -479,7 +479,7 @@ private struct PlannedFileRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if move.wasRenamed {
-                    Text("原名：\(move.filename)")
+                    Text(renameDetail)
                         .font(.caption2)
                         .foregroundStyle(Color.orange)
                         .lineLimit(1)
@@ -504,6 +504,13 @@ private struct PlannedFileRow: View {
         .padding(.trailing, 13)
         .padding(.vertical, 7)
         .help(move.source.path)
+    }
+
+    private var renameDetail: String {
+        if let path = move.sourceRelativePath, path.contains("/") {
+            return "来自 \(path)"
+        }
+        return "原名：\(move.filename)"
     }
 }
 
@@ -546,7 +553,7 @@ private struct UnclassifiedPanel: View {
                                 .foregroundStyle(.secondary)
                                 .frame(width: 18)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(file.filename)
+                                Text(file.displayPath)
                                     .font(.system(size: 12))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -584,7 +591,7 @@ private struct EmptyPreview: View {
                 .foregroundStyle(.secondary)
             Text("没有可整理的文件")
                 .font(.headline)
-            Text("请确认根目录中的文件名包含有效的日期和时间，且精确到秒。")
+            Text("请确认文件名或图片 EXIF 中包含有效的日期和时间，且精确到秒。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

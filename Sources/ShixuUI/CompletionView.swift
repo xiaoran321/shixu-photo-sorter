@@ -23,6 +23,7 @@ private struct CompletedFolder: Identifiable {
 struct CompletionView: View {
     @ObservedObject var model: AppModel
     let result: MoveResult
+    @StateObject private var undoConfirmationState = ViewState(false)
 
     var body: some View {
         VStack(spacing: 14) {
@@ -59,6 +60,14 @@ struct CompletionView: View {
             .shixuCard(cornerRadius: 20)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .alert("撤回刚才的整理？", isPresented: $undoConfirmationState.value) {
+            Button("取消", role: .cancel) {}
+            Button("确认撤回", role: .destructive) {
+                model.undoLastSort()
+            }
+        } message: {
+            Text(undoConfirmationMessage)
+        }
     }
 
     private var successHeader: some View {
@@ -106,8 +115,25 @@ struct CompletionView: View {
         return parts.joined(separator: "；") + "。"
     }
 
+    private var undoConfirmationMessage: String {
+        """
+        将把 \(result.movedCount) 个文件移回原来的位置，并移除本次新建且已经变空的文件夹。
+
+        如果整理后的文件已不在、原位置被占用，或原来的子文件夹已不存在，撤回会停止，不会覆盖任何文件。
+        """
+    }
+
     private var actionBar: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 10) {
+            Button {
+                undoConfirmationState.value = true
+            } label: {
+                Label("撤回本次整理", systemImage: "arrow.uturn.backward")
+            }
+            .buttonStyle(SoftButtonStyle(minHeight: 38))
+            .disabled(!model.canUndo)
+            .help("把文件移回原路径，并移除本次新建的空文件夹；只对当前完成页的这一次整理有效")
+
             Button {
                 model.chooseFolder()
             } label: {

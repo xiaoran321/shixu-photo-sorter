@@ -215,6 +215,90 @@ struct AppModelTests {
         }
     }
 
+    @Test func recursivePreviewAndUndoRestoreNestedFilesThroughTheModel() async throws {
+        try await withTemporaryFolder { folder in
+            let firstCamera = folder.appendingPathComponent("100LEICA", isDirectory: true)
+            let secondCamera = folder.appendingPathComponent("106LEICA", isDirectory: true)
+            for camera in [firstCamera, secondCamera] {
+                try FileManager.default.createDirectory(at: camera, withIntermediateDirectories: true)
+            }
+            try write("IMG_20240501_100000.JPG", in: firstCamera)
+            try write("IMG_20240501_100000.JPG", in: secondCamera)
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+
+            let plan = try #require(model.plan)
+            #expect(plan.movableCount == 2)
+            #expect(plan.renamedCount == 1)
+            #expect(plan.groups.first?.moves.first?.sourceRelativePath
+                == "100LEICA/IMG_20240501_100000.JPG")
+            let groupDirectory = try #require(plan.groups.first?.directoryURL)
+
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+            #expect(FileManager.default.fileExists(atPath: groupDirectory.path))
+            #expect(model.canUndo)
+
+            model.undoLastSort()
+            try await waitUntil {
+                !model.isUndoing
+                    && model.result == nil
+                    && !model.isScanning
+                    && model.plan != nil
+                    && model.undoCompletionMessage != nil
+            }
+
+            #expect(!FileManager.default.fileExists(atPath: groupDirectory.path))
+            #expect(FileManager.default.fileExists(
+                atPath: firstCamera.appendingPathComponent("IMG_20240501_100000.JPG").path
+            ))
+            #expect(FileManager.default.fileExists(
+                atPath: secondCamera.appendingPathComponent("IMG_20240501_100000.JPG").path
+            ))
+            #expect(model.undoCompletionMessage?.contains("已撤回刚才的整理") == true)
+            #expect(model.undoCompletionMessage?.contains("2 个文件") == true)
+            #expect(!model.canUndo)
+            #expect(model.plan?.movableCount == 2)
+
+            model.clearUndoCompletion()
+            #expect(model.undoCompletionMessage == nil)
+        }
+    }
+
+    @Test func failedUndoKeepsTheCompletionResultAndShowsAnError() async throws {
+        try await withTemporaryFolder { folder in
+            let camera = folder.appendingPathComponent("100LEICA", isDirectory: true)
+            try FileManager.default.createDirectory(at: camera, withIntermediateDirectories: true)
+            try write("IMG_20240501_100000.JPG", in: camera)
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+            let plan = try #require(model.plan)
+            let destination = try #require(plan.groups.first?.moves.first?.destination)
+            let originalPath = camera.appendingPathComponent("IMG_20240501_100000.JPG")
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+            try write("IMG_20240501_100000.JPG", in: camera)
+
+            model.undoLastSort()
+            try await waitUntil { !model.isUndoing && model.errorMessage != nil }
+
+            #expect(model.errorMessage?.contains("已被同名项目占用") == true)
+            #expect(model.result != nil)
+            #expect(model.canUndo)
+            #expect(FileManager.default.fileExists(atPath: destination.path))
+            #expect(
+                try String(contentsOf: originalPath, encoding: .utf8)
+                    == "fixture"
+            )
+        }
+    }
+
     @Test func packageBundleIsNotAcceptedAsAFolder() async throws {
         try await withTemporaryFolder { folder in
             let package = folder.appendingPathComponent("Demo.app", isDirectory: true)

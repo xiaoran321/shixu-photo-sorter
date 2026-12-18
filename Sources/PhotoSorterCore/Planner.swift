@@ -1,18 +1,33 @@
 import Foundation
 
-/// Builds a preview from the regular files directly inside a folder.
+/// Builds a read-only preview by walking a folder and all of its subfolders.
 ///
-/// Existing subfolders are never entered, so a folder that has already been
-/// sorted can safely be previewed again. Planning is read-only.
+/// Files are always moved into time folders at the selected folder's root.
+/// Root-level folders whose names match the generated `YYYY-MM-DD HH.mm -
+/// YYYY-MM-DD HH.mm` format are treated as already-sorted time folders and are
+/// skipped together with their contents. Hidden files, packages and symbolic
+/// links are never traversed. Planning never modifies the file system.
 public enum Planner {
     private struct Candidate {
         let url: URL
         let filename: String
+        let relativePath: String
         let capturedAt: Date
         let matchedText: String
         let timeSource: TimeSource
         let window: DateWindow
     }
+
+    private static let resourceKeys: [URLResourceKey] = [
+        .isRegularFileKey,
+        .isDirectoryKey,
+        .isSymbolicLinkKey,
+        .isPackageKey
+    ]
+
+    private static let generatedTimeFolderExpression = try! NSRegularExpression(
+        pattern: #"^\d{4}-\d{2}-\d{2} \d{2}\.\d{2} - \d{4}-\d{2}-\d{2} \d{2}\.\d{2}$"#
+    )
 
     public static func makePlan(
         folderURL: URL,
@@ -35,96 +50,150 @@ public enum Planner {
         calendar.timeZone = timeZone
         calendar.locale = Locale(identifier: "en_US_POSIX")
 
-        let resourceKeys: [URLResourceKey] = [
-            .isRegularFileKey,
-            .isDirectoryKey,
-            .isSymbolicLinkKey,
-            .fileSizeKey
-        ]
-        let entries: [URL]
-        do {
-            entries = try fileManager.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: resourceKeys,
-                options: [.skipsHiddenFiles]
-            )
-        } catch {
-            throw PlannerError.cannotReadDirectory(root, error.localizedDescription)
-        }
-
+        let keySet = Set(resourceKeys)
         var candidates: [Candidate] = []
         var unclassified: [UnclassifiedFile] = []
         var scannedFileCount = 0
 
-        for url in entries {
-            let filename = url.lastPathComponent
-            let values: URLResourceValues
-            do {
-                values = try url.resourceValues(forKeys: Set(resourceKeys))
-            } catch {
-                scannedFileCount += 1
-                unclassified.append(
-                    UnclassifiedFile(url: url, filename: filename, reason: .unreadable)
-                )
-                continue
-            }
-
-            if values.isSymbolicLink == true {
-                scannedFileCount += 1
-                unclassified.append(
-                    UnclassifiedFile(url: url, filename: filename, reason: .symbolicLink)
-                )
-                continue
-            }
-
-            // Existing folders are intentionally ignored: this release only
-            // reorganises files at the selected folder's root level.
-            if values.isDirectory == true {
-                continue
-            }
-
-            guard values.isRegularFile == true else {
-                scannedFileCount += 1
-                unclassified.append(
-                    UnclassifiedFile(url: url, filename: filename, reason: .notRegularFile)
-                )
-                continue
-            }
-
+        func recordUnclassified(
+            _ url: URL,
+            filename: String,
+            relativePath: String,
+            reason: UnclassifiedReason
+        ) {
             scannedFileCount += 1
-            let capturedAt: Date
-            let matchedText: String
-            let timeSource: TimeSource
-
-            if let parsed = FilenameDateParser.parse(filename, timeZone: timeZone) {
-                capturedAt = parsed.date
-                matchedText = parsed.matchedText
-                timeSource = .filename
-            } else if let parsed = EXIFDateTimeReader.read(from: url, timeZone: timeZone) {
-                // The file name had no usable timestamp, so fall back to EXIF:
-                // DateTimeOriginal, then DateTimeDigitized, then TIFF DateTime.
-                capturedAt = parsed.date
-                matchedText = parsed.rawValue
-                timeSource = parsed.source
-            } else {
-                unclassified.append(
-                    UnclassifiedFile(url: url, filename: filename, reason: .noValidDate)
-                )
-                continue
-            }
-
-            let window = schedule.window(containing: capturedAt, calendar: calendar)
-            candidates.append(
-                Candidate(
+            unclassified.append(
+                UnclassifiedFile(
                     url: url,
                     filename: filename,
-                    capturedAt: capturedAt,
-                    matchedText: matchedText,
-                    timeSource: timeSource,
-                    window: window
+                    reason: reason,
+                    relativePath: relativePath
                 )
             )
         }
+
+        func walk(_ directory: URL, relativePrefix: String, isTopLevel: Bool) throws {
+            let entries: [URL]
+            do {
+                entries = try fileManager.contentsOfDirectory(
+                    at: directory,
+                    includingPropertiesForKeys: resourceKeys,
+                    options: [.skipsHiddenFiles]
+                )
+            } catch {
+                throw PlannerError.cannotReadDirectory(directory, error.localizedDescription)
+            }
+
+            let orderedEntries = entries.sorted { lhs, rhs in
+                let leftName = lhs.lastPathComponent
+                let rightName = rhs.lastPathComponent
+                let comparison = leftName.localizedStandardCompare(rightName)
+                if comparison != .orderedSame {
+                    return comparison == .orderedAscending
+                }
+                return leftName < rightName
+            }
+
+            for url in orderedEntries {
+                let filename = url.lastPathComponent
+                let relativePath = relativePrefix.isEmpty
+                    ? filename
+                    : relativePrefix + "/" + filename
+
+                let values: URLResourceValues
+                do {
+                    values = try url.resourceValues(forKeys: keySet)
+                } catch {
+                    recordUnclassified(
+                        url,
+                        filename: filename,
+                        relativePath: relativePath,
+                        reason: .unreadable
+                    )
+                    continue
+                }
+
+                // Never follow links. A link can point outside the selected
+                // folder or form a cycle; it stays untouched.
+                if values.isSymbolicLink == true {
+                    recordUnclassified(
+                        url,
+                        filename: filename,
+                        relativePath: relativePath,
+                        reason: .symbolicLink
+                    )
+                    continue
+                }
+
+                if values.isDirectory == true {
+                    // Root-level time folders generated by an earlier run are
+                    // already sorted. Skip the whole folder so a second drag
+                    // cannot reclassify its contents.
+                    if isTopLevel && isGeneratedTimeFolderName(filename) {
+                        continue
+                    }
+                    // Do not descend into application bundles, photo libraries
+                    // and other packages.
+                    if values.isPackage == true {
+                        continue
+                    }
+                    try walk(url, relativePrefix: relativePath, isTopLevel: false)
+                    continue
+                }
+
+                guard values.isRegularFile == true else {
+                    recordUnclassified(
+                        url,
+                        filename: filename,
+                        relativePath: relativePath,
+                        reason: .notRegularFile
+                    )
+                    continue
+                }
+
+                scannedFileCount += 1
+                let capturedAt: Date
+                let matchedText: String
+                let timeSource: TimeSource
+
+                if let parsed = FilenameDateParser.parse(filename, timeZone: timeZone) {
+                    capturedAt = parsed.date
+                    matchedText = parsed.matchedText
+                    timeSource = .filename
+                } else if let parsed = EXIFDateTimeReader.read(from: url, timeZone: timeZone) {
+                    // The file name had no usable timestamp, so fall back to EXIF:
+                    // DateTimeOriginal, then DateTimeDigitized, then TIFF DateTime.
+                    capturedAt = parsed.date
+                    matchedText = parsed.rawValue
+                    timeSource = parsed.source
+                } else {
+                    unclassified.append(
+                        UnclassifiedFile(
+                            url: url,
+                            filename: filename,
+                            reason: .noValidDate,
+                            relativePath: relativePath
+                        )
+                    )
+                    continue
+                }
+
+                let window = schedule.window(containing: capturedAt, calendar: calendar)
+                candidates.append(
+                    Candidate(
+                        url: url,
+                        filename: filename,
+                        relativePath: relativePath,
+                        capturedAt: capturedAt,
+                        matchedText: matchedText,
+                        timeSource: timeSource,
+                        window: window
+                    )
+                )
+            }
+        }
+
+        try walk(root, relativePrefix: "", isTopLevel: true)
 
         let grouped = Dictionary(grouping: candidates, by: { $0.window.start })
         var groups: [SortGroup] = []
@@ -154,7 +223,11 @@ public enum Planner {
                 if comparison != .orderedSame {
                     return comparison == .orderedAscending
                 }
-                return lhs.filename < rhs.filename
+                let pathComparison = lhs.relativePath.localizedStandardCompare(rhs.relativePath)
+                if pathComparison != .orderedSame {
+                    return pathComparison == .orderedAscending
+                }
+                return lhs.relativePath < rhs.relativePath
             }
 
             var moves: [PlannedMove] = []
@@ -172,7 +245,8 @@ public enum Planner {
                         capturedAt: member.capturedAt,
                         matchedText: member.matchedText,
                         wasRenamed: allocation.wasRenamed,
-                        timeSource: member.timeSource
+                        timeSource: member.timeSource,
+                        sourceRelativePath: member.relativePath
                     )
                 )
             }
@@ -193,7 +267,13 @@ public enum Planner {
             if comparison != .orderedSame {
                 return comparison == .orderedAscending
             }
-            return lhs.filename < rhs.filename
+            let lhsPath = lhs.relativePath ?? lhs.filename
+            let rhsPath = rhs.relativePath ?? rhs.filename
+            let pathComparison = lhsPath.localizedStandardCompare(rhsPath)
+            if pathComparison != .orderedSame {
+                return pathComparison == .orderedAscending
+            }
+            return lhsPath < rhsPath
         }
 
         return SortPlan(
@@ -203,6 +283,17 @@ public enum Planner {
             unclassified: unclassified,
             scannedFileCount: scannedFileCount
         )
+    }
+
+    /// Whether a root-level folder name has the exact format produced by
+    /// `GroupingSchedule.directoryName(for:calendar:)`.
+    private static func isGeneratedTimeFolderName(_ name: String) -> Bool {
+        let range = NSRange(name.startIndex..<name.endIndex, in: name)
+        return generatedTimeFolderExpression.firstMatch(
+            in: name,
+            options: [],
+            range: range
+        ) != nil
     }
 
     private static func allocateDestination(

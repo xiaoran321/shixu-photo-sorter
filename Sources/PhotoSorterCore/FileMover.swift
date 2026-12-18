@@ -12,6 +12,11 @@ public enum FileMover {
         let timeSource: TimeSource
     }
 
+    private struct RestoredPair {
+        let originalSource: URL
+        let sortedDestination: URL
+    }
+
     public static func execute(_ plan: SortPlan) throws -> MoveResult {
         let fileManager = FileManager.default
 
@@ -127,6 +132,162 @@ public enum FileMover {
             moved: records,
             createdDirectoryURLs: createdDirectories
         )
+    }
+
+    /// Reverses a completed move: every file goes back to its exact original
+    /// path, and only time folders created by that execution are removed if
+    /// they are now empty.
+    ///
+    /// The complete undo is preflighted before anything is moved. Missing
+    /// sorted files and occupied original paths therefore abort the undo
+    /// without overwriting anything or partially restoring files.
+    public static func undo(_ result: MoveResult) throws -> UndoResult {
+        let fileManager = FileManager.default
+
+        var rootIsDirectory: ObjCBool = false
+        guard fileManager.fileExists(
+            atPath: result.rootURL.path,
+            isDirectory: &rootIsDirectory
+        ), rootIsDirectory.boolValue else {
+            throw SortMoveError(
+                failedItem: result.rootURL,
+                reason: "原来的大文件夹已不存在，无法撤回。"
+            )
+        }
+
+        for record in result.moved {
+            let destinationValues = try? record.destination.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+            )
+            guard destinationValues?.isRegularFile == true,
+                  destinationValues?.isSymbolicLink != true else {
+                throw SortMoveError(
+                    failedItem: record.destination,
+                    reason: "整理后的文件已不存在或不再是普通文件，未执行撤回。"
+                )
+            }
+
+            guard !fileManager.fileExists(atPath: record.source.path) else {
+                throw SortMoveError(
+                    failedItem: record.source,
+                    reason: "原来的位置已被同名项目占用，未执行撤回，也没有覆盖它。"
+                )
+            }
+
+            let sourceDirectory = record.source.deletingLastPathComponent()
+            var parentIsDirectory: ObjCBool = false
+            guard fileManager.fileExists(
+                atPath: sourceDirectory.path,
+                isDirectory: &parentIsDirectory
+            ), parentIsDirectory.boolValue else {
+                throw SortMoveError(
+                    failedItem: sourceDirectory,
+                    reason: "原来的子文件夹已不存在，未执行撤回。请先恢复该文件夹，再重试。"
+                )
+            }
+        }
+
+        var restoredPairs: [RestoredPair] = []
+        do {
+            for record in result.moved.reversed() {
+                guard !fileManager.fileExists(atPath: record.source.path) else {
+                    throw SortMoveError(
+                        failedItem: record.source,
+                        reason: "原来的位置在撤回过程中被占用，未覆盖它。"
+                    )
+                }
+                do {
+                    try fileManager.moveItem(
+                        at: record.destination,
+                        to: record.source
+                    )
+                } catch {
+                    throw SortMoveError(
+                        failedItem: record.destination,
+                        reason: error.localizedDescription
+                    )
+                }
+                restoredPairs.append(
+                    RestoredPair(
+                        originalSource: record.source,
+                        sortedDestination: record.destination
+                    )
+                )
+            }
+        } catch {
+            let primary = error as? SortMoveError
+                ?? SortMoveError(
+                    failedItem: result.rootURL,
+                    reason: (error as NSError).localizedDescription
+                )
+            let rollbackFailures = rollbackUndo(
+                restoredPairs: restoredPairs,
+                fileManager: fileManager
+            )
+            throw SortMoveError(
+                failedItem: primary.failedItem,
+                reason: primary.reason,
+                rollbackFailures: rollbackFailures
+            )
+        }
+
+        // Only folders created by the original execution are eligible. Never
+        // remove a pre-existing folder, a symlink, or a folder with contents.
+        var removedDirectories: [URL] = []
+        for directory in result.createdDirectoryURLs.reversed() {
+            let values = try? directory.resourceValues(
+                forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+            )
+            guard values?.isDirectory == true,
+                  values?.isSymbolicLink != true else {
+                continue
+            }
+            do {
+                let contents = try fileManager.contentsOfDirectory(atPath: directory.path)
+                if contents.isEmpty {
+                    try fileManager.removeItem(at: directory)
+                    removedDirectories.append(directory)
+                }
+            } catch {
+                // Files are already safely restored. A failed empty-folder
+                // cleanup does not undo that success; the folder simply stays.
+            }
+        }
+
+        return UndoResult(
+            rootURL: result.rootURL,
+            restored: result.moved,
+            removedDirectoryURLs: removedDirectories
+        )
+    }
+
+    private static func rollbackUndo(
+        restoredPairs: [RestoredPair],
+        fileManager: FileManager
+    ) -> [String] {
+        var failures: [String] = []
+        for pair in restoredPairs.reversed() {
+            do {
+                guard !fileManager.fileExists(atPath: pair.sortedDestination.path) else {
+                    throw NSError(
+                        domain: "Shixu.UndoRollback",
+                        code: 1,
+                        userInfo: [
+                            NSLocalizedDescriptionKey: "整理后的位置已出现同名项目，未覆盖它"
+                        ]
+                    )
+                }
+                try fileManager.moveItem(
+                    at: pair.originalSource,
+                    to: pair.sortedDestination
+                )
+            } catch {
+                failures.append(
+                    "\(pair.originalSource.path) → \(pair.sortedDestination.path)：\(error.localizedDescription)"
+                )
+            }
+        }
+        return failures
     }
 
     private static func rollback(

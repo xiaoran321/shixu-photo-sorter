@@ -47,13 +47,22 @@ public struct UnclassifiedFile: Equatable, Hashable, Sendable, Identifiable {
     public var id: URL { url }
     public let url: URL
     public let filename: String
+    public let relativePath: String?
     public let reason: UnclassifiedReason
 
-    public init(url: URL, filename: String, reason: UnclassifiedReason) {
+    public init(
+        url: URL,
+        filename: String,
+        reason: UnclassifiedReason,
+        relativePath: String? = nil
+    ) {
         self.url = url
         self.filename = filename
         self.reason = reason
+        self.relativePath = relativePath
     }
+
+    public var displayPath: String { relativePath ?? filename }
 }
 
 public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
@@ -64,6 +73,7 @@ public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
     public let matchedText: String
     public let wasRenamed: Bool
     public let timeSource: TimeSource
+    public let sourceRelativePath: String?
 
     public init(
         source: URL,
@@ -71,7 +81,8 @@ public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
         capturedAt: Date,
         matchedText: String,
         wasRenamed: Bool,
-        timeSource: TimeSource = .filename
+        timeSource: TimeSource = .filename,
+        sourceRelativePath: String? = nil
     ) {
         self.source = source
         self.destination = destination
@@ -79,6 +90,7 @@ public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
         self.matchedText = matchedText
         self.wasRenamed = wasRenamed
         self.timeSource = timeSource
+        self.sourceRelativePath = sourceRelativePath
     }
 
     public var filename: String { source.lastPathComponent }
@@ -198,6 +210,24 @@ public struct MoveResult: Equatable, Sendable {
     public var movedCount: Int { moved.count }
     public var renamedCount: Int { moved.filter(\.wasRenamed).count }
     public var exifCount: Int { moved.filter { $0.timeSource.isEXIF }.count }
+}
+
+public struct UndoResult: Equatable, Sendable {
+    public let rootURL: URL
+    public let restored: [MoveRecord]
+    public let removedDirectoryURLs: [URL]
+
+    public init(
+        rootURL: URL,
+        restored: [MoveRecord],
+        removedDirectoryURLs: [URL]
+    ) {
+        self.rootURL = rootURL
+        self.restored = restored
+        self.removedDirectoryURLs = removedDirectoryURLs
+    }
+
+    public var restoredCount: Int { restored.count }
 }
 
 public enum PlannerError: Error, LocalizedError, Equatable, Sendable {
