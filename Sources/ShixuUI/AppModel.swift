@@ -48,14 +48,21 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var customMinutes: Int
     @Published public private(set) var moveXMPCompanions: Bool
     @Published public private(set) var dayStartMinutes: Int
+    @Published public private(set) var history: [SortHistoryEntry] = []
+    @Published public private(set) var historyStorageWarning: String?
     @Published public var expandedGroupIDs: Set<Date> = []
     @Published public var isDropTargeted = false
 
     private let defaults: UserDefaults
     private let timeZone: TimeZone
+    private let historyStore: SortHistoryStore
     private var scanTask: Task<Void, Never>?
     private var dayStartRescanTask: Task<Void, Never>?
     private var scanGeneration = 0
+    private var currentHistoryEntryID: UUID?
+
+    /// The on-disk history keeps the most recent successful sort operations.
+    public static let historyLimit = 50
 
     private static let choiceKey = "shixu.intervalChoice"
     private static let customMinutesKey = "shixu.customMinutes"
@@ -68,7 +75,8 @@ public final class AppModel: ObservableObject {
         choice: IntervalChoice? = nil,
         customMinutes: Int? = nil,
         moveXMPCompanions: Bool? = nil,
-        dayStartMinutes: Int? = nil
+        dayStartMinutes: Int? = nil,
+        historyFileURL: URL? = nil
     ) {
         self.defaults = defaults
         self.timeZone = timeZone
@@ -98,6 +106,62 @@ public final class AppModel: ObservableObject {
             max(requestedDayStart, GroupingSchedule.allowedDayStartMinutes.lowerBound),
             GroupingSchedule.allowedDayStartMinutes.upperBound
         )
+        self.historyStore = SortHistoryStore(
+            fileURL: historyFileURL ?? SortHistoryStore.defaultFileURL()
+        )
+        loadStoredHistory()
+    }
+
+    private func loadStoredHistory() {
+        do {
+            history = Self.limitedHistory(try historyStore.load())
+            historyStorageWarning = nil
+        } catch {
+            history = []
+            historyStorageWarning = error.localizedDescription
+        }
+    }
+
+    private static func limitedHistory(_ entries: [SortHistoryEntry]) -> [SortHistoryEntry] {
+        var seen = Set<UUID>()
+        let sorted = entries.sorted { lhs, rhs in
+            if lhs.completedAt == rhs.completedAt {
+                return lhs.id.uuidString > rhs.id.uuidString
+            }
+            return lhs.completedAt > rhs.completedAt
+        }
+        var limited: [SortHistoryEntry] = []
+        for entry in sorted where seen.insert(entry.id).inserted {
+            limited.append(entry)
+            if limited.count >= historyLimit { break }
+        }
+        return limited
+    }
+
+    @discardableResult
+    private func recordHistory(for result: MoveResult) -> SortHistoryEntry {
+        let entry = SortHistoryEntry(completedAt: Date(), result: result)
+        history = Self.limitedHistory([entry] + history)
+        saveHistory()
+        return entry
+    }
+
+    private func saveHistory() {
+        do {
+            try historyStore.save(history)
+            historyStorageWarning = nil
+        } catch {
+            historyStorageWarning = error.localizedDescription
+        }
+    }
+
+    private func markHistoryUndone(_ id: UUID, at date: Date = Date()) {
+        guard let index = history.firstIndex(where: { $0.id == id }),
+              history[index].undoneAt == nil else {
+            return
+        }
+        history[index].undoneAt = date
+        saveHistory()
     }
 
     public var intervalMinutes: Int {
@@ -172,6 +236,7 @@ public final class AppModel: ObservableObject {
         folderURL = normalized
         plan = nil
         result = nil
+        currentHistoryEntryID = nil
         expandedGroupIDs = []
         errorMessage = nil
         undoCompletionMessage = nil
@@ -305,6 +370,7 @@ public final class AppModel: ObservableObject {
     public func reloadCurrentFolder() {
         guard !isBusy, folderURL != nil else { return }
         result = nil
+        currentHistoryEntryID = nil
         errorMessage = nil
         plan = nil
         expandedGroupIDs = []
@@ -378,6 +444,8 @@ public final class AppModel: ObservableObject {
                 self.plan = nil
                 self.expandedGroupIDs = []
                 self.result = moveResult
+                let entry = self.recordHistory(for: moveResult)
+                self.currentHistoryEntryID = entry.id
             } catch {
                 guard let self else { return }
                 self.isSorting = false
@@ -390,25 +458,53 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// Reverses only the most recent successful sort shown on the completion
-    /// page. It restores the exact original paths and removes time folders
-    /// created by that sort when they are empty. Nothing is overwritten.
+    /// Reverses the successful sort shown on the current completion page.
+    /// It restores the exact original paths and removes time folders created
+    /// by that sort when they are empty. Nothing is overwritten.
     public func undoLastSort() {
-        guard let currentResult = result, !isBusy, !isScanning else { return }
+        guard let currentResult = result,
+              let historyID = currentHistoryEntryID,
+              !isBusy, !isScanning else { return }
+        beginUndo(result: currentResult, historyID: historyID)
+    }
+
+    /// Reverses a successful sort chosen from the persistent history. The
+    /// complete undo preflight still applies; an operation cannot be undone
+    /// twice, and later operations may need to be undone first if they moved
+    /// the same files again.
+    public func undoHistoryEntry(_ entry: SortHistoryEntry) {
+        undoHistoryEntry(id: entry.id)
+    }
+
+    public func undoHistoryEntry(id: UUID) {
+        guard let entry = history.first(where: { $0.id == id }),
+              !entry.isUndone, !isBusy, !isScanning else { return }
+        beginUndo(result: entry.result, historyID: id)
+    }
+
+    private func beginUndo(result: MoveResult, historyID: UUID) {
         let generation = scanGeneration
         isUndoing = true
 
         Task { [weak self] in
             do {
                 let undoResult = try await Task.detached(priority: .userInitiated) {
-                    try FileMover.undo(currentResult)
+                    try FileMover.undo(result)
                 }.value
                 guard let self, self.scanGeneration == generation else { return }
                 self.isUndoing = false
-                self.result = nil
-                self.expandedGroupIDs = []
+                self.markHistoryUndone(historyID)
+                if self.currentHistoryEntryID == historyID {
+                    self.result = nil
+                    self.currentHistoryEntryID = nil
+                    self.expandedGroupIDs = []
+                }
                 self.undoCompletionMessage = Self.undoSummary(undoResult)
-                self.rescan(debounce: false)
+                if self.result == nil,
+                   self.folderURL?.standardizedFileURL.path
+                    == result.rootURL.standardizedFileURL.path {
+                    self.rescan(debounce: false)
+                }
             } catch {
                 guard let self else { return }
                 self.isUndoing = false
@@ -451,6 +547,6 @@ public final class AppModel: ObservableObject {
             : ""
         let xmpCount = result.restoredXMPCount
         let xmpText = xmpCount > 0 ? "，\(xmpCount) 个 XMP 附属文件也已放回" : ""
-        return "已撤回刚才的整理：\(result.restoredCount) 个文件已回到原来的位置\(xmpText)\(folderText)。"
+        return "已撤回所选整理：\(result.restoredCount) 个文件已回到原来的位置\(xmpText)\(folderText)。"
     }
 }

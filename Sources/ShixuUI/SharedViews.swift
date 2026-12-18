@@ -2,6 +2,9 @@ import SwiftUI
 
 struct HeaderView: View {
     let onShowRules: () -> Void
+    let onShowHistory: () -> Void
+    let historyCount: Int
+    let canShowHistory: Bool
 
     var body: some View {
         HStack(spacing: 12) {
@@ -18,6 +21,31 @@ struct HeaderView: View {
             Spacer()
 
             TinyBadge(icon: "lock.shield.fill", text: "仅在本机处理")
+
+            Button(action: onShowHistory) {
+                HStack(spacing: 5) {
+                    Image(systemName: "clock.arrow.circlepath")
+                    Text("历史整理")
+                    if historyCount > 0 {
+                        Text("\(historyCount)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(Color.brandOrange)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(Color.brandOrange.opacity(0.13))
+                            )
+                    }
+                }
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(PlainPressButtonStyle())
+            .disabled(!canShowHistory)
+            .help("查看已保存的整理记录；退出重进后仍可撤回")
 
             Button(action: onShowRules) {
                 Label("识别规则", systemImage: "questionmark.circle")

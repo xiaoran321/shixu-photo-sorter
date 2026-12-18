@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where the timestamp used to group a file came from.
-public enum TimeSource: String, Equatable, Hashable, Sendable {
+public enum TimeSource: String, Equatable, Hashable, Sendable, Codable {
     case filename
     case exifDateTimeOriginal
     case exifDateTimeDigitized
@@ -71,7 +71,7 @@ public struct UnclassifiedFile: Equatable, Hashable, Sendable, Identifiable {
     public var displayPath: String { relativePath ?? filename }
 }
 
-public enum CompanionFileKind: String, Equatable, Hashable, Sendable {
+public enum CompanionFileKind: String, Equatable, Hashable, Sendable, Codable {
     case xmp
 
     public var displayName: String {
@@ -83,7 +83,7 @@ public enum CompanionFileKind: String, Equatable, Hashable, Sendable {
 
 /// A metadata sidecar that travels with a photo. XMP sidecars are never
 /// treated as photographs in their own right.
-public struct CompanionMove: Equatable, Hashable, Sendable, Identifiable {
+public struct CompanionMove: Equatable, Hashable, Sendable, Identifiable, Codable {
     public var id: URL { source }
     public let source: URL
     public let destination: URL
@@ -224,7 +224,7 @@ public struct SortPlan: Equatable, Sendable {
     }
 }
 
-public struct MoveRecord: Equatable, Hashable, Sendable, Identifiable {
+public struct MoveRecord: Equatable, Hashable, Sendable, Identifiable, Codable {
     public var id: URL { source }
     public let source: URL
     public let destination: URL
@@ -252,7 +252,7 @@ public struct MoveRecord: Equatable, Hashable, Sendable, Identifiable {
     }
 }
 
-public struct MoveResult: Equatable, Sendable {
+public struct MoveResult: Equatable, Sendable, Codable {
     public let rootURL: URL
     public let intervalMinutes: Int
     public let moved: [MoveRecord]

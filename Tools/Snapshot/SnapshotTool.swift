@@ -12,7 +12,7 @@ struct SnapshotTool {
     static func main() async throws {
         let arguments = CommandLine.arguments
         guard arguments.count >= 3 else {
-            fputs("Usage: SnapshotTool <welcome|ready|hierarchy|complete> <fixture-folder> [output.png]\n", stderr)
+            fputs("Usage: SnapshotTool <welcome|ready|hierarchy|complete|history> <fixture-folder> [output.png]\n", stderr)
             exit(2)
         }
 
@@ -31,11 +31,16 @@ struct SnapshotTool {
         }
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
+        let historyFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shixu-snapshot-history-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: historyFile) }
+
         let model = AppModel(
             defaults: defaults,
             timeZone: TimeZone(identifier: "Asia/Shanghai")!,
             choice: .oneHour,
-            customMinutes: 30
+            customMinutes: 30,
+            historyFileURL: historyFile
         )
         if mode == "hierarchy" {
             // The fixture has 16 dates spread across seven months, so a daily
@@ -54,7 +59,7 @@ struct SnapshotTool {
                 fatalError("Fixture scan failed: \(error)")
             }
         }
-        if mode == "complete" {
+        if mode == "complete" || mode == "history" {
             model.startSorting()
             try await waitUntil { !model.isSorting && (model.result != nil || model.errorMessage != nil) }
             if let error = model.errorMessage {
@@ -62,10 +67,26 @@ struct SnapshotTool {
             }
         }
 
-        let view = ContentView(model: model)
-            .frame(width: 980, height: 770)
-            .environment(\.colorScheme, .light)
-            .environment(\.shixuSnapshotRendering, true)
+        let view: AnyView
+        if mode == "history" {
+            view = AnyView(
+                HistoryView(
+                    model: model,
+                    onClose: {},
+                    onRequestUndo: { _ in }
+                )
+                .frame(width: 760, height: 590)
+                .environment(\.colorScheme, .light)
+                .environment(\.shixuSnapshotRendering, true)
+            )
+        } else {
+            view = AnyView(
+                ContentView(model: model)
+                    .frame(width: 980, height: 770)
+                    .environment(\.colorScheme, .light)
+                    .environment(\.shixuSnapshotRendering, true)
+            )
+        }
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
         renderer.isOpaque = true

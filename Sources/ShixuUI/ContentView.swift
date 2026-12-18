@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 public struct ContentView: View {
     @ObservedObject private var model: AppModel
     @StateObject private var rulesState = ViewState(false)
+    @StateObject private var historyState = ViewState(false)
 
     public init(model: AppModel) {
         self.model = model
@@ -14,13 +15,18 @@ public struct ContentView: View {
             AppBackground()
 
             VStack(spacing: 16) {
-                HeaderView(onShowRules: { rulesState.value = true })
+                HeaderView(
+                    onShowRules: { rulesState.value = true },
+                    onShowHistory: { historyState.value = true },
+                    historyCount: model.history.count,
+                    canShowHistory: !model.isBusy
+                )
                 content
             }
             .padding(.horizontal, 26)
             .padding(.top, 14)
             .padding(.bottom, 22)
-            .alert("已撤回刚才的整理", isPresented: undoCompletionBinding) {
+            .alert("已撤回所选整理", isPresented: undoCompletionBinding) {
                 Button("好") {
                     model.clearUndoCompletion()
                 }
@@ -52,6 +58,18 @@ public struct ContentView: View {
         .animation(.easeInOut(duration: 0.16), value: model.isUndoing)
         .sheet(isPresented: $rulesState.value) {
             RulesView()
+        }
+        .sheet(isPresented: $historyState.value) {
+            HistoryView(
+                model: model,
+                onClose: { historyState.value = false },
+                onRequestUndo: { entry in
+                    historyState.value = false
+                    DispatchQueue.main.async {
+                        model.undoHistoryEntry(entry)
+                    }
+                }
+            )
         }
         .alert("操作未完成", isPresented: errorAlertBinding) {
             Button("好") {

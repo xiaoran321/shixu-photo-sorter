@@ -8,6 +8,16 @@ import UniformTypeIdentifiers
 struct AppModelTests {
     private let shanghai = TimeZone(identifier: "Asia/Shanghai")!
 
+    private func historyFileURL(for suite: String) -> URL {
+        URL(fileURLWithPath: "/private/tmp")
+            .appendingPathComponent("shixu-test-history-\(suite).json")
+    }
+
+    private func cleanupTestSuite(_ suite: String) {
+        UserDefaults().removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: historyFileURL(for: suite))
+    }
+
     private func makeModel(
         choice: IntervalChoice = .oneHour,
         customMinutes: Int = 30,
@@ -22,7 +32,8 @@ struct AppModelTests {
             choice: choice,
             customMinutes: customMinutes,
             moveXMPCompanions: moveXMPCompanions,
-            dayStartMinutes: dayStartMinutes
+            dayStartMinutes: dayStartMinutes,
+            historyFileURL: historyFileURL(for: suite)
         )
         return (model, defaults, suite)
     }
@@ -64,7 +75,7 @@ struct AppModelTests {
             try write("IMG_20240501_110500.ARW", in: folder)
             try write("notes.txt", in: folder)
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             let provider = NSItemProvider(object: folder as NSURL)
             #expect(provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier))
@@ -87,7 +98,7 @@ struct AppModelTests {
     @Test func droppingMultipleItemsIsRejectedWithoutChangingTheFolder() async throws {
         try await withTemporaryFolder { folder in
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
             let providers = [
                 NSItemProvider(object: folder as NSURL),
                 NSItemProvider(object: folder as NSURL)
@@ -105,7 +116,7 @@ struct AppModelTests {
             let file = folder.appendingPathComponent("IMG_20240501_100500.ARW")
             try Data("fixture".utf8).write(to: file)
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             #expect(model.acceptDrop(providers: [NSItemProvider(object: file as NSURL)]))
             try await waitUntil { model.errorMessage != nil }
@@ -121,7 +132,7 @@ struct AppModelTests {
             try write("IMG_20240501_101000.ARW", in: folder)
             try write("IMG_20240501_124000.ARW", in: folder)
             let (model, defaults, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(folder)
             try await waitUntil { !model.isScanning && model.plan != nil }
@@ -157,7 +168,7 @@ struct AppModelTests {
             try write("IMG_20240501_110500.ARW", in: folder)
             try write("holiday.jpg", in: folder)
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(folder)
             try await waitUntil { !model.isScanning && model.plan != nil }
@@ -190,7 +201,7 @@ struct AppModelTests {
                 value: "2024:05:02 09:10:11"
             )
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(folder)
             try await waitUntil { !model.isScanning && model.plan != nil }
@@ -229,7 +240,7 @@ struct AppModelTests {
             try write("IMG_20240501_100000.JPG", in: firstCamera)
             try write("IMG_20240501_100000.JPG", in: secondCamera)
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(folder)
             try await waitUntil { !model.isScanning && model.plan != nil }
@@ -262,7 +273,7 @@ struct AppModelTests {
             #expect(FileManager.default.fileExists(
                 atPath: secondCamera.appendingPathComponent("IMG_20240501_100000.JPG").path
             ))
-            #expect(model.undoCompletionMessage?.contains("已撤回刚才的整理") == true)
+            #expect(model.undoCompletionMessage?.contains("已撤回所选整理") == true)
             #expect(model.undoCompletionMessage?.contains("2 个文件") == true)
             #expect(!model.canUndo)
             #expect(model.plan?.movableCount == 2)
@@ -278,7 +289,7 @@ struct AppModelTests {
             try FileManager.default.createDirectory(at: camera, withIntermediateDirectories: true)
             try write("IMG_20240501_100000.JPG", in: camera)
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(folder)
             try await waitUntil { !model.isScanning && model.plan != nil }
@@ -318,7 +329,7 @@ struct AppModelTests {
                 try write("IMG_\(day)_120000.JPG", in: folder)
             }
             let (model, _, suite) = makeModel(choice: .oneDay)
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(folder)
             try await waitUntil { !model.isScanning && model.plan != nil }
@@ -355,7 +366,7 @@ struct AppModelTests {
             try write("IMG_20240501_100000.ARW", in: folder)
             try write("IMG_20240501_100000.xmp", in: folder)
             let (model, defaults, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             #expect(!model.moveXMPCompanions)
             model.selectFolder(folder)
@@ -379,7 +390,8 @@ struct AppModelTests {
                 defaults: defaults,
                 timeZone: shanghai,
                 choice: .oneHour,
-                customMinutes: 30
+                customMinutes: 30,
+                historyFileURL: historyFileURL(for: suite)
             )
             #expect(reloaded.moveXMPCompanions)
 
@@ -401,7 +413,7 @@ struct AppModelTests {
             try write(photoPath.lastPathComponent, in: folder)
             try write(xmpPath.lastPathComponent, in: folder)
             let (model, _, suite) = makeModel(moveXMPCompanions: true)
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(folder)
             try await waitUntil { !model.isScanning && model.plan?.xmpCount == 1 }
@@ -438,7 +450,7 @@ struct AppModelTests {
             try write("IMG_20240501_013000.JPG", in: folder)
             try write("IMG_20240501_023000.JPG", in: folder)
             let (model, defaults, suite) = makeModel(choice: .oneDay)
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             #expect(model.dayStartMinutes == 0)
             model.selectFolder(folder)
@@ -467,7 +479,8 @@ struct AppModelTests {
                 defaults: defaults,
                 timeZone: shanghai,
                 choice: .oneDay,
-                customMinutes: 30
+                customMinutes: 30,
+                historyFileURL: historyFileURL(for: suite)
             )
             #expect(reloaded.dayStartMinutes == 120)
 
@@ -491,13 +504,196 @@ struct AppModelTests {
         }
     }
 
+    @Test func historySurvivesRelaunchAndUndoRestoresFiles() async throws {
+        try await withTemporaryFolder { folder in
+            try write("IMG_20240501_100000.ARW", in: folder)
+            try write("IMG_20240501_100000.xmp", in: folder)
+            let (model, defaults, suite) = makeModel(moveXMPCompanions: true)
+            defer { cleanupTestSuite(suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan?.xmpCount == 1 }
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+
+            let originalEntry = try #require(model.history.first)
+            let groupedDirectory = try #require(
+                originalEntry.result.moved.first?.destination.deletingLastPathComponent()
+            )
+            #expect(model.history.count == 1)
+            #expect(!originalEntry.isUndone)
+            #expect(model.result == originalEntry.result)
+
+            // A fresh AppModel with the same defaults and history file stands in
+            // for quitting and reopening the app.
+            let reloaded = AppModel(
+                defaults: defaults,
+                timeZone: shanghai,
+                choice: .oneHour,
+                customMinutes: 30,
+                moveXMPCompanions: true,
+                historyFileURL: historyFileURL(for: suite)
+            )
+            #expect(reloaded.result == nil)
+            #expect(reloaded.folderURL == nil)
+            #expect(reloaded.history.count == 1)
+            #expect(reloaded.history.first?.id == originalEntry.id)
+            #expect(reloaded.history.first?.result == originalEntry.result)
+            #expect(reloaded.historyStorageWarning == nil)
+
+            let restoredEntry = try #require(reloaded.history.first)
+            reloaded.undoHistoryEntry(restoredEntry)
+            try await waitUntil {
+                !reloaded.isUndoing && reloaded.history.first?.isUndone == true
+            }
+
+            #expect(FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent("IMG_20240501_100000.ARW").path
+            ))
+            #expect(FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent("IMG_20240501_100000.xmp").path
+            ))
+            #expect(!FileManager.default.fileExists(atPath: groupedDirectory.path))
+            #expect(reloaded.history.first?.isUndone == true)
+            #expect(reloaded.undoCompletionMessage?.contains("已撤回所选整理") == true)
+            #expect(reloaded.errorMessage == nil)
+
+            // The undone status is persisted as well; it cannot be undone twice.
+            let thirdLaunch = AppModel(
+                defaults: defaults,
+                timeZone: shanghai,
+                choice: .oneHour,
+                customMinutes: 30,
+                historyFileURL: historyFileURL(for: suite)
+            )
+            #expect(thirdLaunch.history.first?.isUndone == true)
+            thirdLaunch.undoHistoryEntry(id: originalEntry.id)
+            #expect(!thirdLaunch.isUndoing)
+            #expect(FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent("IMG_20240501_100000.ARW").path
+            ))
+        }
+    }
+
+    @Test func historyKeepsMultipleEntriesAndOlderUndoLeavesCurrentResult() async throws {
+        try await withTemporaryFolder { root in
+            let folderA = root.appendingPathComponent("A", isDirectory: true)
+            let folderB = root.appendingPathComponent("B", isDirectory: true)
+            try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+            try write("IMG_20240501_100000.JPG", in: folderA)
+            try write("IMG_20240501_110000.JPG", in: folderB)
+            let (model, defaults, suite) = makeModel()
+            defer { cleanupTestSuite(suite) }
+
+            model.selectFolder(folderA)
+            try await waitUntil { !model.isScanning && model.plan?.movableCount == 1 }
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+            let entryA = try #require(model.history.first)
+
+            model.selectFolder(folderB)
+            try await waitUntil { !model.isScanning && model.plan?.movableCount == 1 }
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+            let entryB = try #require(model.history.first)
+
+            #expect(model.history.count == 2)
+            #expect(entryB.id != entryA.id)
+            #expect(model.history[1].id == entryA.id)
+            #expect(model.result == entryB.result)
+
+            model.undoHistoryEntry(entryA)
+            try await waitUntil {
+                !model.isUndoing && model.history.contains { $0.id == entryA.id && $0.isUndone }
+            }
+
+            // Undoing A must not wipe the still-visible completion page for B.
+            #expect(model.result == entryB.result)
+            #expect(model.history.first?.id == entryB.id)
+            #expect(model.history.first?.isUndone == false)
+            #expect(FileManager.default.fileExists(
+                atPath: folderA.appendingPathComponent("IMG_20240501_100000.JPG").path
+            ))
+            #expect(!FileManager.default.fileExists(
+                atPath: folderB.appendingPathComponent("IMG_20240501_110000.JPG").path
+            ))
+
+            let reloaded = AppModel(
+                defaults: defaults,
+                timeZone: shanghai,
+                choice: .oneHour,
+                customMinutes: 30,
+                historyFileURL: historyFileURL(for: suite)
+            )
+            #expect(reloaded.history.first?.id == entryB.id)
+            #expect(reloaded.history.last?.id == entryA.id)
+            #expect(reloaded.history.last?.isUndone == true)
+        }
+    }
+
+    @Test func corruptHistoryLoadsEmptyWithAWarning() throws {
+        let suite = "app.shixu.tests.\(UUID().uuidString)"
+        defer { cleanupTestSuite(suite) }
+        let url = historyFileURL(for: suite)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("not json".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let model = AppModel(
+            defaults: UserDefaults(suiteName: suite)!,
+            timeZone: shanghai,
+            choice: .oneHour,
+            customMinutes: 30,
+            historyFileURL: url
+        )
+
+        #expect(model.history.isEmpty)
+        #expect(model.historyStorageWarning?.contains("无法读取历史整理记录") == true)
+    }
+
+    @Test func failedHistoryUndoLeavesTheEntryActive() async throws {
+        try await withTemporaryFolder { folder in
+            try write("IMG_20240501_100000.JPG", in: folder)
+            let (model, defaults, suite) = makeModel()
+            defer { cleanupTestSuite(suite) }
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan?.movableCount == 1 }
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+
+            let entry = try #require(model.history.first)
+            let movedFile = try #require(entry.result.moved.first)
+            try FileManager.default.removeItem(at: movedFile.destination)
+
+            let reloaded = AppModel(
+                defaults: defaults,
+                timeZone: shanghai,
+                choice: .oneHour,
+                customMinutes: 30,
+                historyFileURL: historyFileURL(for: suite)
+            )
+            reloaded.undoHistoryEntry(entry)
+            try await waitUntil { !reloaded.isUndoing && reloaded.errorMessage != nil }
+
+            #expect(reloaded.history.first?.isUndone == false)
+            #expect(reloaded.history.first?.undoneAt == nil)
+            #expect(reloaded.undoCompletionMessage == nil)
+            #expect(reloaded.errorMessage?.contains("已不存在") == true)
+            #expect(!FileManager.default.fileExists(atPath: movedFile.source.path))
+        }
+    }
+
     @Test func packageBundleIsNotAcceptedAsAFolder() async throws {
         try await withTemporaryFolder { folder in
             let package = folder.appendingPathComponent("Demo.app", isDirectory: true)
             try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
             try write("IMG_20240501_100500.ARW", in: package)
             let (model, _, suite) = makeModel()
-            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            defer { cleanupTestSuite(suite) }
 
             model.selectFolder(package)
 
