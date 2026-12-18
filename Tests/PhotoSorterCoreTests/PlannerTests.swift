@@ -749,4 +749,79 @@ private let datesAcrossTwoYears16 = [
             #expect(plan.unclassified.contains { $0.filename == "holiday.xmp" } == false)
         }
     }
+
+    @Test func dailyBoundaryCanBeSetToTwoAM() throws {
+        try withTemporaryDirectory { directory in
+            try writeFixture("IMG_20240430_010000.JPG", in: directory)
+            try writeFixture("IMG_20240501_015959.JPG", in: directory)
+            try writeFixture("IMG_20240501_020000.JPG", in: directory)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai,
+                dayStartMinutes: 120
+            )
+
+            #expect(plan.groups.map(\.directoryName) == [
+                "2024-04-29 02.00 - 2024-04-30 02.00",
+                "2024-04-30 02.00 - 2024-05-01 02.00",
+                "2024-05-01 02.00 - 2024-05-02 02.00"
+            ])
+            #expect(plan.groups.map { $0.moves.map(\.filename) } == [
+                ["IMG_20240430_010000.JPG"],
+                ["IMG_20240501_015959.JPG"],
+                ["IMG_20240501_020000.JPG"]
+            ])
+        }
+    }
+
+    @Test func customDayStartUsesWindowStartForMonthAndYearFolders() throws {
+        try withTemporaryDirectory { directory in
+            let days = [
+                "20231220", "20231221", "20231222", "20231223",
+                "20231224", "20231225", "20231226", "20231227",
+                "20231228", "20231229", "20231230", "20231231",
+                "20240101", "20240102", "20240103", "20240104"
+            ]
+            try writeDailyFixtures(days, time: "010000", in: directory)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai,
+                dayStartMinutes: 120
+            )
+
+            #expect(plan.groups.count == 16)
+            #expect(plan.usesMonthOrYearFolders)
+            #expect(plan.groups[12].moves.first?.filename == "IMG_20240101_010000.JPG")
+            #expect(plan.groups[12].relativeDirectoryPath
+                == "2023/十二月/2023-12-31 02.00 - 2024-01-01 02.00")
+            #expect(plan.groups[13].moves.first?.filename == "IMG_20240102_010000.JPG")
+            #expect(plan.groups[13].relativeDirectoryPath
+                == "2024/一月/2024-01-01 02.00 - 2024-01-02 02.00")
+        }
+    }
+
+    @Test func invalidDayStartAndNonDailyUseAreRejected() throws {
+        try withTemporaryDirectory { directory in
+            #expect(throws: PlannerError.invalidDayStartMinutes(1440)) {
+                _ = try Planner.makePlan(
+                    folderURL: directory,
+                    intervalMinutes: 1440,
+                    timeZone: shanghai,
+                    dayStartMinutes: 1440
+                )
+            }
+            #expect(throws: PlannerError.dayStartRequiresDailyInterval(120)) {
+                _ = try Planner.makePlan(
+                    folderURL: directory,
+                    intervalMinutes: 60,
+                    timeZone: shanghai,
+                    dayStartMinutes: 120
+                )
+            }
+        }
+    }
 }

@@ -30,11 +30,15 @@ func writeFixture(_ name: String, content: String = "fixture", in directory: URL
     return url
 }
 
-/// Writes one file per `yyyyMMdd` day key, all at noon, so a 1440-minute
-/// schedule produces exactly one date folder per supplied day.
-func writeDailyFixtures(_ dayKeys: [String], in directory: URL) throws {
+/// Writes one file per `yyyyMMdd` day key, all at the supplied time, so a
+/// 1440-minute schedule produces exactly one date folder per supplied day.
+func writeDailyFixtures(
+    _ dayKeys: [String],
+    time: String = "120000",
+    in directory: URL
+) throws {
     for day in dayKeys {
-        try writeFixture("IMG_\(day)_120000.JPG", in: directory)
+        try writeFixture("IMG_\(day)_\(time).JPG", in: directory)
     }
 }
 

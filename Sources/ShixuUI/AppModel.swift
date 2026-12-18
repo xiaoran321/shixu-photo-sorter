@@ -47,6 +47,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var choice: IntervalChoice
     @Published public private(set) var customMinutes: Int
     @Published public private(set) var moveXMPCompanions: Bool
+    @Published public private(set) var dayStartMinutes: Int
     @Published public var expandedGroupIDs: Set<Date> = []
     @Published public var isDropTargeted = false
 
@@ -58,13 +59,15 @@ public final class AppModel: ObservableObject {
     private static let choiceKey = "shixu.intervalChoice"
     private static let customMinutesKey = "shixu.customMinutes"
     private static let moveXMPCompanionsKey = "shixu.moveXMPCompanions"
+    private static let dayStartMinutesKey = "shixu.dayStartMinutes"
 
     public init(
         defaults: UserDefaults = .standard,
         timeZone: TimeZone = .current,
         choice: IntervalChoice? = nil,
         customMinutes: Int? = nil,
-        moveXMPCompanions: Bool? = nil
+        moveXMPCompanions: Bool? = nil,
+        dayStartMinutes: Int? = nil
     ) {
         self.defaults = defaults
         self.timeZone = timeZone
@@ -84,6 +87,16 @@ public final class AppModel: ObservableObject {
         )
         self.moveXMPCompanions = moveXMPCompanions
             ?? defaults.bool(forKey: Self.moveXMPCompanionsKey)
+
+        let storedDayStart = defaults.integer(forKey: Self.dayStartMinutesKey)
+        let validDayStart = GroupingSchedule.allowedDayStartMinutes.contains(storedDayStart)
+            ? storedDayStart
+            : 0
+        let requestedDayStart = dayStartMinutes ?? validDayStart
+        self.dayStartMinutes = min(
+            max(requestedDayStart, GroupingSchedule.allowedDayStartMinutes.lowerBound),
+            GroupingSchedule.allowedDayStartMinutes.upperBound
+        )
     }
 
     public var intervalMinutes: Int {
@@ -97,6 +110,9 @@ public final class AppModel: ObservableObject {
     }
 
     public var intervalSummary: String {
+        if choice == .oneDay {
+            return "每天 \(dayStartTimeLabel) 起"
+        }
         let minutes = intervalMinutes
         if minutes % 1440 == 0 {
             return "每 \(minutes / 1440) 天"
@@ -105,6 +121,21 @@ public final class AppModel: ObservableObject {
             return "每 \(minutes / 60) 小时"
         }
         return "每 \(minutes) 分钟"
+    }
+
+    public var dayStartTimeLabel: String {
+        String(format: "%02d:%02d", dayStartMinutes / 60, dayStartMinutes % 60)
+    }
+
+    public var intervalDetail: String {
+        if choice == .oneDay {
+            return "每天从 \(dayStartTimeLabel) 开始，到次日同一时间"
+        }
+        return "从每天 00:00 开始，按固定长度切分"
+    }
+
+    private var effectiveDayStartMinutes: Int {
+        choice == .oneDay ? dayStartMinutes : 0
     }
 
     // MARK: - Folder selection
@@ -147,6 +178,7 @@ public final class AppModel: ObservableObject {
             folder: normalized,
             intervalMinutes: intervalMinutes,
             includeXMPCompanions: moveXMPCompanions,
+            dayStartMinutes: effectiveDayStartMinutes,
             debounce: false
         )
     }
@@ -229,6 +261,19 @@ public final class AppModel: ObservableObject {
         rescan(debounce: false)
     }
 
+    public func setDayStartMinutes(_ newValue: Int) {
+        let clamped = min(
+            max(newValue, GroupingSchedule.allowedDayStartMinutes.lowerBound),
+            GroupingSchedule.allowedDayStartMinutes.upperBound
+        )
+        guard clamped != dayStartMinutes, !isBusy else { return }
+        dayStartMinutes = clamped
+        defaults.set(clamped, forKey: Self.dayStartMinutesKey)
+        if choice == .oneDay {
+            rescan(debounce: false)
+        }
+    }
+
     // MARK: - Scanning and sorting
 
     public func rescan(debounce: Bool = false) {
@@ -239,6 +284,7 @@ public final class AppModel: ObservableObject {
             folder: folderURL,
             intervalMinutes: intervalMinutes,
             includeXMPCompanions: moveXMPCompanions,
+            dayStartMinutes: effectiveDayStartMinutes,
             debounce: debounce
         )
     }
@@ -256,6 +302,7 @@ public final class AppModel: ObservableObject {
         folder: URL,
         intervalMinutes: Int,
         includeXMPCompanions: Bool,
+        dayStartMinutes: Int,
         debounce: Bool
     ) {
         let generation = scanGeneration
@@ -278,7 +325,8 @@ public final class AppModel: ObservableObject {
                         folderURL: folder,
                         intervalMinutes: intervalMinutes,
                         timeZone: zone,
-                        moveXMPCompanions: includeXMPCompanions
+                        moveXMPCompanions: includeXMPCompanions,
+                        dayStartMinutes: dayStartMinutes
                     )
                 }.value
                 guard let self, !Task.isCancelled, self.scanGeneration == generation else {

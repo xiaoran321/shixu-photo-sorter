@@ -41,6 +41,7 @@ struct SnapshotTool {
             // The fixture has 16 dates spread across seven months, so a daily
             // interval produces year/month/date folders.
             model.setChoice(.oneDay)
+            model.setDayStartMinutes(120)
         }
         if mode != "welcome" {
             // README previews show the opt-in XMP companion switch enabled.

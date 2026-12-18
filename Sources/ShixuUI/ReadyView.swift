@@ -60,7 +60,7 @@ private struct SettingsCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("分类间隔")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("从每天 00:00 开始，按固定长度切分")
+                    Text(model.intervalDetail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -81,6 +81,11 @@ private struct SettingsCard: View {
                 }
             }
             .animation(.easeInOut(duration: 0.16), value: model.choice)
+
+            if model.choice == .oneDay {
+                DayStartTimeControl(model: model)
+                    .transition(.opacity)
+            }
 
             XMPCompanionToggleRow(
                 enabled: model.moveXMPCompanions,
@@ -122,6 +127,149 @@ private struct SettingsCard: View {
         .shixuCard(cornerRadius: 16)
     }
 
+}
+
+private struct DayStartTimeControl: View {
+    @ObservedObject var model: AppModel
+    @StateObject private var hourPopoverState = ViewState(false)
+    @StateObject private var minutePopoverState = ViewState(false)
+
+    private var hour: Int { model.dayStartMinutes / 60 }
+    private var minute: Int { model.dayStartMinutes % 60 }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sunrise.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.brandOrange)
+                .frame(width: 20)
+
+            Text("每天从")
+                .font(.system(size: 12.5, weight: .medium))
+
+            Button {
+                hourPopoverState.value.toggle()
+            } label: {
+                timeChip(hour)
+            }
+            .buttonStyle(PlainPressButtonStyle())
+            .accessibilityLabel("一天窗口开始时间的小时")
+            .accessibilityValue(String(format: "%02d 时", hour))
+            .popover(isPresented: $hourPopoverState.value) {
+                TimeChoicesPopover(
+                    title: "选择开始小时",
+                    values: Array(0...23),
+                    selected: hour,
+                    columns: 6
+                ) { value in
+                    model.setDayStartMinutes(value * 60 + minute)
+                    hourPopoverState.value = false
+                }
+            }
+
+            Text(":")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Button {
+                minutePopoverState.value.toggle()
+            } label: {
+                timeChip(minute)
+            }
+            .buttonStyle(PlainPressButtonStyle())
+            .accessibilityLabel("一天窗口开始时间的分钟")
+            .accessibilityValue(String(format: "%02d 分", minute))
+            .popover(isPresented: $minutePopoverState.value) {
+                TimeChoicesPopover(
+                    title: "选择开始分钟",
+                    values: Array(0...59),
+                    selected: minute,
+                    columns: 10
+                ) { value in
+                    model.setDayStartMinutes(hour * 60 + value)
+                    minutePopoverState.value = false
+                }
+            }
+
+            Text("开始，到次日同一时间")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.brandOrange.opacity(0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.brandOrange.opacity(0.15), lineWidth: 1)
+        )
+        .help("只对“1 天”间隔生效。例如设为 02:00，窗口就是当天 02:00 到次日 02:00；正好在 02:00 的文件归入后一个窗口。月份和年份按窗口开始日期判断。")
+    }
+
+    private func timeChip(_ value: Int) -> some View {
+        Text(String(format: "%02d", value))
+            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            .foregroundStyle(Color.brandOrange)
+            .frame(width: 30)
+            .padding(.vertical, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(0.055))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color.brandOrange.opacity(0.26), lineWidth: 1)
+            )
+    }
+}
+
+private struct TimeChoicesPopover: View {
+    let title: String
+    let values: [Int]
+    let selected: Int
+    let columns: Int
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.fixed(30), spacing: 6),
+                    count: columns
+                ),
+                spacing: 6
+            ) {
+                ForEach(values, id: \.self) { value in
+                    Button {
+                        onSelect(value)
+                    } label: {
+                        Text(String(format: "%02d", value))
+                            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(value == selected ? Color.white : Color.primary)
+                            .frame(width: 30, height: 26)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(
+                                        value == selected
+                                            ? Color.brandOrange
+                                            : Color.primary.opacity(0.055)
+                                    )
+                            )
+                    }
+                    .buttonStyle(PlainPressButtonStyle())
+                }
+            }
+        }
+        .padding(14)
+    }
 }
 
 private struct XMPCompanionToggleRow: View {

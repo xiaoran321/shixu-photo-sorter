@@ -80,4 +80,47 @@ import Testing
         #expect(schedule.directoryName(for: nyWindow, calendar: newYorkCalendar)
             == "2024-05-01 00.00 - 2024-05-02 00.00")
     }
+
+    @Test func oneDayWindowCanStartAtCustomLocalTime() throws {
+        let schedule = try GroupingSchedule(intervalMinutes: 1440, dayStartMinutes: 120)
+        let calendar = gregorianCalendar()
+        let beforeBoundary = schedule.window(
+            containing: try date("IMG_20240501_015959.jpg"),
+            calendar: calendar
+        )
+        let atBoundary = schedule.window(
+            containing: try date("IMG_20240501_020000.jpg"),
+            calendar: calendar
+        )
+
+        #expect(schedule.directoryName(for: beforeBoundary, calendar: calendar)
+            == "2024-04-30 02.00 - 2024-05-01 02.00")
+        #expect(schedule.directoryName(for: atBoundary, calendar: calendar)
+            == "2024-05-01 02.00 - 2024-05-02 02.00")
+        #expect(beforeBoundary.end == atBoundary.start)
+
+        let earlyNextDay = schedule.window(
+            containing: try date("IMG_20240502_010000.jpg"),
+            calendar: calendar
+        )
+        #expect(earlyNextDay == atBoundary)
+    }
+
+    @Test func customDayStartIsValidatedAndOnlyAllowedForDailyInterval() {
+        #expect(throws: ScheduleError.dayStartOutOfRange(-1)) {
+            try GroupingSchedule(intervalMinutes: 1440, dayStartMinutes: -1)
+        }
+        #expect(throws: ScheduleError.dayStartOutOfRange(1440)) {
+            try GroupingSchedule(intervalMinutes: 1440, dayStartMinutes: 1440)
+        }
+        #expect(throws: ScheduleError.dayStartRequiresDailyInterval(120)) {
+            try GroupingSchedule(intervalMinutes: 60, dayStartMinutes: 120)
+        }
+        #expect(throws: Never.self) {
+            try GroupingSchedule(intervalMinutes: 1440, dayStartMinutes: 120)
+        }
+        #expect(throws: Never.self) {
+            try GroupingSchedule(intervalMinutes: 1440, dayStartMinutes: 1439)
+        }
+    }
 }

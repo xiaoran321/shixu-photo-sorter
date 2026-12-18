@@ -11,7 +11,8 @@ struct AppModelTests {
     private func makeModel(
         choice: IntervalChoice = .oneHour,
         customMinutes: Int = 30,
-        moveXMPCompanions: Bool? = nil
+        moveXMPCompanions: Bool? = nil,
+        dayStartMinutes: Int? = nil
     ) -> (AppModel, UserDefaults, String) {
         let suite = "app.shixu.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -20,7 +21,8 @@ struct AppModelTests {
             timeZone: shanghai,
             choice: choice,
             customMinutes: customMinutes,
-            moveXMPCompanions: moveXMPCompanions
+            moveXMPCompanions: moveXMPCompanions,
+            dayStartMinutes: dayStartMinutes
         )
         return (model, defaults, suite)
     }
@@ -428,6 +430,64 @@ struct AppModelTests {
             #expect(!FileManager.default.fileExists(atPath: groupDirectory.path))
             #expect(model.undoCompletionMessage?.contains("XMP") == true)
             #expect(model.errorMessage == nil)
+        }
+    }
+
+    @Test func customDayStartPersistsAndRescansOnlyForOneDay() async throws {
+        try await withTemporaryFolder { folder in
+            try write("IMG_20240501_013000.JPG", in: folder)
+            try write("IMG_20240501_023000.JPG", in: folder)
+            let (model, defaults, suite) = makeModel(choice: .oneDay)
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            #expect(model.dayStartMinutes == 0)
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+            #expect(model.plan?.groups.count == 1)
+            #expect(model.plan?.groups.first?.directoryName
+                == "2024-05-01 00.00 - 2024-05-02 00.00")
+
+            model.setDayStartMinutes(120)
+            try await waitUntil {
+                !model.isScanning
+                    && model.plan?.intervalMinutes == 1440
+                    && model.plan?.groups.count == 2
+            }
+            #expect(model.dayStartMinutes == 120)
+            #expect(model.intervalSummary == "每天 02:00 起")
+            #expect(model.intervalDetail == "每天从 02:00 开始，到次日同一时间")
+            #expect(model.plan?.groups.map(\.directoryName) == [
+                "2024-04-30 02.00 - 2024-05-01 02.00",
+                "2024-05-01 02.00 - 2024-05-02 02.00"
+            ])
+            #expect(model.plan?.groups.map(\.moves.count) == [1, 1])
+            #expect(defaults.integer(forKey: "shixu.dayStartMinutes") == 120)
+
+            let reloaded = AppModel(
+                defaults: defaults,
+                timeZone: shanghai,
+                choice: .oneDay,
+                customMinutes: 30
+            )
+            #expect(reloaded.dayStartMinutes == 120)
+
+            // The stored day start does not affect non-daily intervals.
+            model.setChoice(.sixHours)
+            try await waitUntil {
+                !model.isScanning && model.plan?.intervalMinutes == 360
+            }
+            #expect(model.plan?.groups.count == 1)
+            #expect(model.plan?.groups.first?.directoryName
+                == "2024-05-01 00.00 - 2024-05-01 06.00")
+
+            model.setChoice(.oneDay)
+            try await waitUntil {
+                !model.isScanning
+                    && model.plan?.intervalMinutes == 1440
+                    && model.plan?.groups.count == 2
+            }
+            #expect(model.plan?.groups.first?.directoryName
+                == "2024-04-30 02.00 - 2024-05-01 02.00")
         }
     }
 

@@ -63,9 +63,22 @@ public enum Planner {
         folderURL: URL,
         intervalMinutes: Int,
         timeZone: TimeZone = .current,
-        moveXMPCompanions: Bool = false
+        moveXMPCompanions: Bool = false,
+        dayStartMinutes: Int = 0
     ) throws -> SortPlan {
-        guard let schedule = try? GroupingSchedule(intervalMinutes: intervalMinutes) else {
+        let schedule: GroupingSchedule
+        do {
+            schedule = try GroupingSchedule(
+                intervalMinutes: intervalMinutes,
+                dayStartMinutes: dayStartMinutes
+            )
+        } catch ScheduleError.intervalOutOfRange(let value) {
+            throw PlannerError.invalidInterval(value)
+        } catch ScheduleError.dayStartOutOfRange(let value) {
+            throw PlannerError.invalidDayStartMinutes(value)
+        } catch ScheduleError.dayStartRequiresDailyInterval(let value) {
+            throw PlannerError.dayStartRequiresDailyInterval(value)
+        } catch {
             throw PlannerError.invalidInterval(intervalMinutes)
         }
 

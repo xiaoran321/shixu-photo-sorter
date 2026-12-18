@@ -306,6 +306,8 @@ public struct UndoResult: Equatable, Sendable {
 public enum PlannerError: Error, LocalizedError, Equatable, Sendable {
     case notDirectory(URL)
     case invalidInterval(Int)
+    case invalidDayStartMinutes(Int)
+    case dayStartRequiresDailyInterval(Int)
     case cannotReadDirectory(URL, String)
     case destinationBlocked(URL)
 
@@ -315,6 +317,10 @@ public enum PlannerError: Error, LocalizedError, Equatable, Sendable {
             return "“\(url.lastPathComponent)”不是一个文件夹，请重新选择。"
         case .invalidInterval(let value):
             return "分类间隔必须在 1 到 1440 分钟之间，当前为 \(value) 分钟。"
+        case .invalidDayStartMinutes(let value):
+            return "一天的开始时间必须在 00:00 到 23:59 之间，当前为 \(value) 分钟。"
+        case .dayStartRequiresDailyInterval(let value):
+            return "只有选择“1 天”间隔时才可自定义一天开始时间，当前开始时间为 \(value) 分钟。"
         case .cannotReadDirectory(let url, let detail):
             return "无法读取文件夹“\(url.lastPathComponent)”：\(detail)"
         case .destinationBlocked(let url):
