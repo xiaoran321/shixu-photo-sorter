@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Testing
 @testable import PhotoSorterCore
 
@@ -82,6 +83,88 @@ import Testing
                 "2024-05-01 00.00 - 2024-05-02 00.00",
                 "2024-05-02 00.00 - 2024-05-03 00.00"
             ])
+        }
+    }
+
+    @Test func missingFilenameTimeFallsBackToEXIFInPriorityOrder() throws {
+        try withTemporaryDirectory { directory in
+            try writeJPEGFixture(
+                "holiday.JPG",
+                in: directory,
+                exif: [kCGImagePropertyExifDateTimeOriginal: "2024:05:02 09:10:11"]
+            )
+            try writeJPEGFixture(
+                "digitized.JPG",
+                in: directory,
+                exif: [kCGImagePropertyExifDateTimeDigitized: "2024:05:02 10:10:11"]
+            )
+            try writeJPEGFixture(
+                "modified.JPG",
+                in: directory,
+                tiff: [kCGImagePropertyTIFFDateTime: "2024:05:02 11:10:11"]
+            )
+            // A valid filename timestamp must win over EXIF.
+            try writeJPEGFixture(
+                "IMG_20240501_120000.JPG",
+                in: directory,
+                exif: [kCGImagePropertyExifDateTimeOriginal: "2020:01:01 00:00:00"]
+            )
+            try writeFixture("notes.txt", in: directory)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            #expect(plan.movableCount == 4)
+            #expect(plan.exifCount == 3)
+            #expect(plan.unclassified.map(\.filename) == ["notes.txt"])
+            #expect(plan.groups.map(\.directoryName) == [
+                "2024-05-01 12.00 - 2024-05-01 13.00",
+                "2024-05-02 09.00 - 2024-05-02 10.00",
+                "2024-05-02 10.00 - 2024-05-02 11.00",
+                "2024-05-02 11.00 - 2024-05-02 12.00"
+            ])
+
+            let moves = Dictionary(
+                uniqueKeysWithValues: plan.groups.flatMap(\.moves).map {
+                    ($0.filename, $0)
+                }
+            )
+            #expect(moves["IMG_20240501_120000.JPG"]?.timeSource == .filename)
+            #expect(moves["IMG_20240501_120000.JPG"]?.matchedText == "20240501_120000")
+            #expect(moves["holiday.JPG"]?.timeSource == .exifDateTimeOriginal)
+            #expect(moves["holiday.JPG"]?.matchedText == "2024:05:02 09:10:11")
+            #expect(moves["digitized.JPG"]?.timeSource == .exifDateTimeDigitized)
+            #expect(moves["modified.JPG"]?.timeSource == .exifDateTime)
+            #expect(!FileManager.default.fileExists(atPath: plan.groups[0].directoryURL.path))
+        }
+    }
+
+    @Test func invalidEXIFKeepsFileInPlace() throws {
+        try withTemporaryDirectory { directory in
+            try writeJPEGFixture(
+                "broken-date.JPG",
+                in: directory,
+                exif: [kCGImagePropertyExifDateTimeOriginal: "2023:02:30 10:00:00"]
+            )
+            try writeJPEGFixture(
+                "undated.JPG",
+                in: directory
+            )
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            #expect(plan.movableCount == 0)
+            #expect(plan.exifCount == 0)
+            #expect(plan.unclassified.map(\.filename) == ["broken-date.JPG", "undated.JPG"])
+            #expect(plan.unclassified.allSatisfy { $0.reason == .noValidDate })
+            #expect(plan.unclassified.first?.reason.message == "文件名与 EXIF 中均未找到有效时间")
         }
     }
 

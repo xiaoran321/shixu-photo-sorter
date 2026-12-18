@@ -46,6 +46,7 @@ extension Color {
     static let brandOrange = Color(red: 0.92, green: 0.34, blue: 0.16)
     static let brandTangerine = Color(red: 1.00, green: 0.58, blue: 0.27)
     static let brandTeal = Color(red: 0.13, green: 0.48, blue: 0.50)
+    static let brandBlue = Color(red: 0.19, green: 0.42, blue: 0.64)
 }
 
 extension LinearGradient {

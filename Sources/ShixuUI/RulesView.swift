@@ -28,13 +28,16 @@ struct RulesView: View {
                 VStack(alignment: .leading, spacing: 21) {
                     ruleSection(
                         icon: "text.magnifyingglass",
-                        title: "从文件名里找时间"
+                        title: "先看文件名，再看 EXIF"
                     ) {
-                        Text("只检查文件名（不看扩展名），当前支持这些写法：")
+                        Text("优先检查文件名（不看扩展名），当前支持这些写法：")
                         example("IMG_20240501_123456.ARW")
                         example("DSC_2024-05-01_12-34-56.jpg")
                         example("Screenshot 2024-05-01 at 12.34.56.png")
-                        Text("必须同时有日期和精确到秒的时间；年份范围为 1900–2099。不存在的日期（如 2 月 30 日）不会通过。")
+                        Text("文件名必须同时有日期和精确到秒的时间；年份范围为 1900–2099，不存在的日期不会通过。")
+                        Text("文件名里没有有效时间时，再读取图片 EXIF，按以下顺序选第一个有效值：")
+                        example("DateTimeOriginal → DateTimeDigitized → DateTime")
+                        Text("它们分别是拍摄时间、数字化时间和修改时间。EXIF 时间按相机记录的字面时间理解，不换算时区；缺失或无效的标签会被跳过。")
                     }
 
                     ruleSection(
@@ -50,7 +53,8 @@ struct RulesView: View {
                         icon: "folder.badge.gearshape",
                         title: "哪些文件会被移动"
                     ) {
-                        Text("只处理所选文件夹根目录中的普通文件。已有子文件夹不会被进入；以点开头的隐藏文件会被忽略；符号链接和无法识别的文件留在原处。")
+                        Text("只处理所选文件夹根目录中的普通文件。已有子文件夹不会被进入；以点开头的隐藏文件会被忽略；符号链接、文件名与 EXIF 都没有有效时间的文件留在原处。")
+                        Text("EXIF 通过 macOS ImageIO 读取，能否识别取决于系统是否支持该图片或 RAW 格式。")
                         Text("只移动，不复制、不覆盖。如果目标位置已有同名文件，会依次尝试“文件名 (2).扩展名”“文件名 (3).扩展名”。")
                     }
 
@@ -58,13 +62,13 @@ struct RulesView: View {
                         icon: "exclamationmark.shield",
                         title: "开始之前"
                     ) {
-                        Text("当前版本不读取 EXIF，也不上传任何文件。它没有内置撤销功能；建议先备份原片，核对预览后再开始整理。")
+                        Text("文件名和图片元数据只在本机读取，不会上传任何文件。当前版本没有内置撤销功能；建议先备份原片，核对预览后再开始整理。")
                     }
                 }
                 .padding(24)
             }
         }
-        .frame(width: 610, height: 590)
+        .frame(width: 610, height: 640)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 

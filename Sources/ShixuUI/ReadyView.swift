@@ -86,6 +86,12 @@ private struct SettingsCard: View {
                 )
                 Divider().frame(height: 26)
                 StatItem(
+                    title: "EXIF 回退",
+                    value: plan.exifCount,
+                    tint: .brandBlue
+                )
+                Divider().frame(height: 26)
+                StatItem(
                     title: "将创建文件夹",
                     value: plan.groups.count,
                     tint: .brandTeal
@@ -355,10 +361,15 @@ private struct PreviewCard: View {
         if plan.isEmpty {
             return "没有可移动的文件。无法识别或不符合规则的文件会留在原处。"
         }
-        if plan.renamedCount > 0 {
-            return "\(plan.renamedCount) 个重名文件会自动加序号，不覆盖已有文件；其余文件原名保持不变。"
+        var parts: [String] = []
+        if plan.exifCount > 0 {
+            parts.append("\(plan.exifCount) 个文件回退使用 EXIF 时间")
         }
-        return "只移动，不复制；无法识别的文件留在原处。当前版本没有内置撤销。"
+        if plan.renamedCount > 0 {
+            parts.append("\(plan.renamedCount) 个重名文件自动加序号")
+        }
+        let prefix = parts.isEmpty ? "" : parts.joined(separator: "；") + "；"
+        return prefix + "只移动，不复制；无法识别的文件留在原处。当前版本没有内置撤销。"
     }
 }
 
@@ -366,6 +377,10 @@ private struct GroupRow: View {
     let group: SortGroup
     let isExpanded: Bool
     let onToggle: () -> Void
+
+    private var exifCount: Int {
+        group.moves.filter { $0.timeSource.isEXIF }.count
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -387,6 +402,10 @@ private struct GroupRow: View {
                             .minimumScaleFactor(0.82)
                         HStack(spacing: 5) {
                             Text("\(group.moves.count) 个文件")
+                            if exifCount > 0 {
+                                Text("· 含 \(exifCount) 个 EXIF 时间")
+                                    .foregroundStyle(Color.brandBlue)
+                            }
                             if group.moves.contains(where: \.wasRenamed) {
                                 Text("· 含重名改名")
                                     .foregroundStyle(Color.orange)
@@ -441,6 +460,12 @@ private struct GroupRow: View {
 private struct PlannedFileRow: View {
     let move: PlannedMove
 
+    private var timeLabel: String {
+        move.timeSource.isEXIF
+            ? "\(move.timeSource.displayName) · \(move.matchedText)"
+            : move.matchedText
+    }
+
     var body: some View {
         HStack(spacing: 9) {
             Image(systemName: "photo")
@@ -464,12 +489,16 @@ private struct PlannedFileRow: View {
 
             Spacer(minLength: 8)
 
-            Text(move.matchedText)
+            Text(timeLabel)
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(
+                    move.timeSource.isEXIF
+                        ? Color.brandBlue
+                        : Color.secondary.opacity(0.75)
+                )
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help("从文件名识别到的时间：\(move.matchedText)")
+                .help("时间来源：\(move.timeSource.displayName)；原始值：\(move.matchedText)")
         }
         .padding(.leading, 41)
         .padding(.trailing, 13)

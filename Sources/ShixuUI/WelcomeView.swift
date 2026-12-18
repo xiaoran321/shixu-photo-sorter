@@ -13,7 +13,7 @@ struct WelcomeView: View {
             Text("把文件夹拖到这里")
                 .font(.system(size: 30, weight: .bold, design: .rounded))
 
-            Text("按文件名里的日期与时间，自动在根目录建立时间文件夹。")
+            Text("优先用文件名里的日期与时间；找不到时，再读图片 EXIF。")
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -25,7 +25,8 @@ struct WelcomeView: View {
             .padding(.top, 3)
 
             HStack(spacing: 9) {
-                feature(icon: "doc.on.doc", text: "只处理根目录")
+                feature(icon: "doc.on.doc", text: "文件名优先")
+                feature(icon: "camera", text: "EXIF 回退")
                 feature(icon: "clock", text: "每天 00:00 对齐")
                 feature(icon: "checkmark.shield", text: "不覆盖同名文件")
             }

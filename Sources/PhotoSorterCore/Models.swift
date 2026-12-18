@@ -1,5 +1,28 @@
 import Foundation
 
+/// Where the timestamp used to group a file came from.
+public enum TimeSource: String, Equatable, Hashable, Sendable {
+    case filename
+    case exifDateTimeOriginal
+    case exifDateTimeDigitized
+    case exifDateTime
+
+    public var isEXIF: Bool { self != .filename }
+
+    public var displayName: String {
+        switch self {
+        case .filename:
+            return "文件名"
+        case .exifDateTimeOriginal:
+            return "EXIF 拍摄时间"
+        case .exifDateTimeDigitized:
+            return "EXIF 数字化时间"
+        case .exifDateTime:
+            return "EXIF 修改时间"
+        }
+    }
+}
+
 public enum UnclassifiedReason: String, Equatable, Sendable {
     case noValidDate
     case symbolicLink
@@ -9,7 +32,7 @@ public enum UnclassifiedReason: String, Equatable, Sendable {
     public var message: String {
         switch self {
         case .noValidDate:
-            return "文件名中未找到有效的日期和时间"
+            return "文件名与 EXIF 中均未找到有效时间"
         case .symbolicLink:
             return "符号链接不会移动"
         case .unreadable:
@@ -40,19 +63,22 @@ public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
     public let capturedAt: Date
     public let matchedText: String
     public let wasRenamed: Bool
+    public let timeSource: TimeSource
 
     public init(
         source: URL,
         destination: URL,
         capturedAt: Date,
         matchedText: String,
-        wasRenamed: Bool
+        wasRenamed: Bool,
+        timeSource: TimeSource = .filename
     ) {
         self.source = source
         self.destination = destination
         self.capturedAt = capturedAt
         self.matchedText = matchedText
         self.wasRenamed = wasRenamed
+        self.timeSource = timeSource
     }
 
     public var filename: String { source.lastPathComponent }
@@ -118,6 +144,11 @@ public struct SortPlan: Equatable, Sendable {
     }
 
     public var unclassifiedCount: Int { unclassified.count }
+    public var exifCount: Int {
+        groups.reduce(0) { partial, group in
+            partial + group.moves.filter { $0.timeSource.isEXIF }.count
+        }
+    }
     public var isEmpty: Bool { movableCount == 0 }
 }
 
@@ -126,11 +157,18 @@ public struct MoveRecord: Equatable, Hashable, Sendable, Identifiable {
     public let source: URL
     public let destination: URL
     public let wasRenamed: Bool
+    public let timeSource: TimeSource
 
-    public init(source: URL, destination: URL, wasRenamed: Bool) {
+    public init(
+        source: URL,
+        destination: URL,
+        wasRenamed: Bool,
+        timeSource: TimeSource = .filename
+    ) {
         self.source = source
         self.destination = destination
         self.wasRenamed = wasRenamed
+        self.timeSource = timeSource
     }
 
     public var destinationFilename: String { destination.lastPathComponent }
@@ -159,6 +197,7 @@ public struct MoveResult: Equatable, Sendable {
 
     public var movedCount: Int { moved.count }
     public var renamedCount: Int { moved.filter(\.wasRenamed).count }
+    public var exifCount: Int { moved.filter { $0.timeSource.isEXIF }.count }
 }
 
 public enum PlannerError: Error, LocalizedError, Equatable, Sendable {

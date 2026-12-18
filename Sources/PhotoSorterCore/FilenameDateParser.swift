@@ -112,7 +112,7 @@ public enum FilenameDateParser {
         return values
     }
 
-    private static func makeDate(values: [Int], calendar: Calendar) -> Date? {
+    static func makeDate(values: [Int], calendar: Calendar) -> Date? {
         guard values.count == 6 else { return nil }
         let year = values[0]
         let month = values[1]

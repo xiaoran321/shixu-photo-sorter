@@ -8,7 +8,9 @@ public enum Planner {
     private struct Candidate {
         let url: URL
         let filename: String
-        let parsed: ParsedFilenameDate
+        let capturedAt: Date
+        let matchedText: String
+        let timeSource: TimeSource
         let window: DateWindow
     }
 
@@ -90,16 +92,37 @@ public enum Planner {
             }
 
             scannedFileCount += 1
-            guard let parsed = FilenameDateParser.parse(filename, timeZone: timeZone) else {
+            let capturedAt: Date
+            let matchedText: String
+            let timeSource: TimeSource
+
+            if let parsed = FilenameDateParser.parse(filename, timeZone: timeZone) {
+                capturedAt = parsed.date
+                matchedText = parsed.matchedText
+                timeSource = .filename
+            } else if let parsed = EXIFDateTimeReader.read(from: url, timeZone: timeZone) {
+                // The file name had no usable timestamp, so fall back to EXIF:
+                // DateTimeOriginal, then DateTimeDigitized, then TIFF DateTime.
+                capturedAt = parsed.date
+                matchedText = parsed.rawValue
+                timeSource = parsed.source
+            } else {
                 unclassified.append(
                     UnclassifiedFile(url: url, filename: filename, reason: .noValidDate)
                 )
                 continue
             }
 
-            let window = schedule.window(containing: parsed.date, calendar: calendar)
+            let window = schedule.window(containing: capturedAt, calendar: calendar)
             candidates.append(
-                Candidate(url: url, filename: filename, parsed: parsed, window: window)
+                Candidate(
+                    url: url,
+                    filename: filename,
+                    capturedAt: capturedAt,
+                    matchedText: matchedText,
+                    timeSource: timeSource,
+                    window: window
+                )
             )
         }
 
@@ -124,8 +147,8 @@ public enum Planner {
             }
 
             let orderedMembers = members.sorted { lhs, rhs in
-                if lhs.parsed.date != rhs.parsed.date {
-                    return lhs.parsed.date < rhs.parsed.date
+                if lhs.capturedAt != rhs.capturedAt {
+                    return lhs.capturedAt < rhs.capturedAt
                 }
                 let comparison = lhs.filename.localizedStandardCompare(rhs.filename)
                 if comparison != .orderedSame {
@@ -146,9 +169,10 @@ public enum Planner {
                     PlannedMove(
                         source: member.url,
                         destination: allocation.url,
-                        capturedAt: member.parsed.date,
-                        matchedText: member.parsed.matchedText,
-                        wasRenamed: allocation.wasRenamed
+                        capturedAt: member.capturedAt,
+                        matchedText: member.matchedText,
+                        wasRenamed: allocation.wasRenamed,
+                        timeSource: member.timeSource
                     )
                 )
             }

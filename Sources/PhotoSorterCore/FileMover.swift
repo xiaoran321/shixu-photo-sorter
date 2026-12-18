@@ -9,6 +9,7 @@ public enum FileMover {
     private struct MovedPair {
         let source: URL
         let destination: URL
+        let timeSource: TimeSource
     }
 
     public static func execute(_ plan: SortPlan) throws -> MoveResult {
@@ -84,7 +85,11 @@ public enum FileMover {
                         )
                     }
                     movedPairs.append(
-                        MovedPair(source: move.source, destination: move.destination)
+                        MovedPair(
+                            source: move.source,
+                            destination: move.destination,
+                            timeSource: move.timeSource
+                        )
                     )
                 }
             }
@@ -111,7 +116,8 @@ public enum FileMover {
             return MoveRecord(
                 source: pair.source,
                 destination: pair.destination,
-                wasRenamed: wasRenamed
+                wasRenamed: wasRenamed,
+                timeSource: pair.timeSource
             )
         }
 

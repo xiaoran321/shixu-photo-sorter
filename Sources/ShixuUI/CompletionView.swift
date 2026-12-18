@@ -5,7 +5,19 @@ private struct CompletedFolder: Identifiable {
     let name: String
     let count: Int
     let renamedCount: Int
+    let exifCount: Int
     var id: String { name }
+
+    var detailText: String {
+        var details = ["\(count) 个文件"]
+        if exifCount > 0 {
+            details.append("含 \(exifCount) 个 EXIF 时间")
+        }
+        if renamedCount > 0 {
+            details.append("\(renamedCount) 个重名改名")
+        }
+        return details.joined(separator: " · ")
+    }
 }
 
 struct CompletionView: View {
@@ -70,16 +82,28 @@ struct CompletionView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            if result.renamedCount > 0 {
-                Text("其中 \(result.renamedCount) 个重名文件已自动加序号，未覆盖已有文件。")
+            if result.exifCount > 0 || result.renamedCount > 0 {
+                Text(completionDetail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 22)
         .padding(.bottom, 17)
         .padding(.horizontal, 20)
+    }
+
+    private var completionDetail: String {
+        var parts: [String] = []
+        if result.exifCount > 0 {
+            parts.append("其中 \(result.exifCount) 个文件使用 EXIF 时间")
+        }
+        if result.renamedCount > 0 {
+            parts.append("\(result.renamedCount) 个重名文件已自动加序号，未覆盖已有文件")
+        }
+        return parts.joined(separator: "；") + "。"
     }
 
     private var actionBar: some View {
@@ -123,15 +147,9 @@ struct CompletionView: View {
                         .font(.system(size: 13, weight: .semibold, design: .monospaced))
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
-                    if folder.renamedCount > 0 {
-                        Text("\(folder.count) 个文件 · \(folder.renamedCount) 个重名改名")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("\(folder.count) 个文件")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(folder.detailText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Spacer(minLength: 8)
@@ -159,7 +177,8 @@ struct CompletionView: View {
             CompletedFolder(
                 name: name,
                 count: records.count,
-                renamedCount: records.filter(\.wasRenamed).count
+                renamedCount: records.filter(\.wasRenamed).count,
+                exifCount: records.filter { $0.timeSource.isEXIF }.count
             )
         }
         .sorted { lhs, rhs in

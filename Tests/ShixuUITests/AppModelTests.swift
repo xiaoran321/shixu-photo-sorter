@@ -178,6 +178,43 @@ struct AppModelTests {
         }
     }
 
+    @Test func previewAndSortFallBackToEXIFWhenFilenameHasNoTime() async throws {
+        try await withTemporaryFolder { folder in
+            try writeJPEGWithOriginalDate(
+                "holiday.JPG",
+                in: folder,
+                value: "2024:05:02 09:10:11"
+            )
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+
+            let plan = try #require(model.plan)
+            #expect(plan.movableCount == 1)
+            #expect(plan.exifCount == 1)
+            #expect(plan.groups.first?.directoryName == "2024-05-02 09.00 - 2024-05-02 10.00")
+            #expect(plan.groups.first?.moves.first?.timeSource == .exifDateTimeOriginal)
+
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+
+            let result = try #require(model.result)
+            #expect(result.exifCount == 1)
+            #expect(result.moved.first?.timeSource == .exifDateTimeOriginal)
+            #expect(
+                FileManager.default.fileExists(
+                    atPath: folder
+                        .appendingPathComponent("2024-05-02 09.00 - 2024-05-02 10.00")
+                        .appendingPathComponent("holiday.JPG")
+                        .path
+                )
+            )
+            #expect(model.errorMessage == nil)
+        }
+    }
+
     @Test func packageBundleIsNotAcceptedAsAFolder() async throws {
         try await withTemporaryFolder { folder in
             let package = folder.appendingPathComponent("Demo.app", isDirectory: true)

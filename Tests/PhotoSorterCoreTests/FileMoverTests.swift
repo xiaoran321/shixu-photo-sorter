@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Testing
 @testable import PhotoSorterCore
 
@@ -54,6 +55,36 @@ import Testing
             let moved = try #require(result.moved.first)
             #expect(moved.destination.lastPathComponent == "IMG_20240501_100000 (2).ARW")
             #expect(try String(contentsOf: moved.destination, encoding: .utf8) == "source")
+        }
+    }
+
+    @Test func executePreservesEXIFTimeSourceInTheResult() throws {
+        try withTemporaryDirectory { directory in
+            let source = try writeJPEGFixture(
+                "holiday.JPG",
+                in: directory,
+                exif: [kCGImagePropertyExifDateTimeOriginal: "2024:05:02 09:10:11"]
+            )
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            let result = try FileMover.execute(plan)
+
+            #expect(result.movedCount == 1)
+            #expect(result.exifCount == 1)
+            #expect(result.moved.first?.timeSource == .exifDateTimeOriginal)
+            #expect(!FileManager.default.fileExists(atPath: source.path))
+            #expect(
+                FileManager.default.fileExists(
+                    atPath: directory
+                        .appendingPathComponent("2024-05-02 09.00 - 2024-05-02 10.00")
+                        .appendingPathComponent("holiday.JPG")
+                        .path
+                )
+            )
         }
     }
 
