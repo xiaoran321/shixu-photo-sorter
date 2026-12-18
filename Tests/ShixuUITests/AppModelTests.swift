@@ -338,7 +338,7 @@ struct AppModelTests {
             #expect(plan.groups.count == 16)
             #expect(plan.usesMonthOrYearFolders)
             #expect(plan.groups.first?.relativeDirectoryPath
-                == "2024/一月/2024-01-01 00.00 - 2024-01-02 00.00")
+                == "2024/01月/2024-01-01 00.00 - 2024-01-02 00.00")
 
             model.startSorting()
             try await waitUntil { !model.isSorting && model.result != nil }

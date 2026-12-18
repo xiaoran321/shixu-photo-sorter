@@ -438,9 +438,9 @@ private let datesAcrossTwoYears16 = [
                 $0.relativeDirectoryPath.split(separator: "/").count == 2
             })
             #expect(plan.groups.first?.relativeDirectoryPath
-                == "一月/2024-01-01 00.00 - 2024-01-02 00.00")
+                == "01月/2024-01-01 00.00 - 2024-01-02 00.00")
             #expect(plan.groups.last?.relativeDirectoryPath
-                == "六月/2024-06-02 00.00 - 2024-06-03 00.00")
+                == "06月/2024-06-02 00.00 - 2024-06-03 00.00")
             #expect(plan.groups.allSatisfy {
                 $0.directoryURL.deletingLastPathComponent().lastPathComponent
                     == String($0.relativeDirectoryPath.split(separator: "/")[0])
@@ -466,9 +466,9 @@ private let datesAcrossTwoYears16 = [
                 $0.relativeDirectoryPath.split(separator: "/").count == 3
             })
             #expect(plan.groups.first?.relativeDirectoryPath
-                == "2024/一月/2024-01-01 00.00 - 2024-01-02 00.00")
+                == "2024/01月/2024-01-01 00.00 - 2024-01-02 00.00")
             #expect(plan.groups.last?.relativeDirectoryPath
-                == "2024/七月/2024-07-03 00.00 - 2024-07-04 00.00")
+                == "2024/07月/2024-07-03 00.00 - 2024-07-04 00.00")
             #expect(plan.groups.allSatisfy {
                 $0.relativeDirectoryPath.hasPrefix("2024/")
             })
@@ -507,9 +507,9 @@ private let datesAcrossTwoYears16 = [
             #expect(plan.groups.count == 16)
             #expect(plan.usesMonthOrYearFolders)
             #expect(plan.groups.first?.relativeDirectoryPath
-                == "2024/十二月/2024-12-20 00.00 - 2024-12-21 00.00")
+                == "2024/12月/2024-12-20 00.00 - 2024-12-21 00.00")
             #expect(plan.groups.last?.relativeDirectoryPath
-                == "2025/一月/2025-01-08 00.00 - 2025-01-09 00.00")
+                == "2025/01月/2025-01-08 00.00 - 2025-01-09 00.00")
         }
     }
 
@@ -541,7 +541,7 @@ private let datesAcrossTwoYears16 = [
             #expect(firstPlan.groups.count == 16)
             _ = try FileMover.execute(firstPlan)
             #expect(FileManager.default.fileExists(
-                atPath: directory.appendingPathComponent("一月").path
+                atPath: directory.appendingPathComponent("01月").path
             ))
 
             let secondPlan = try Planner.makePlan(
@@ -555,6 +555,30 @@ private let datesAcrossTwoYears16 = [
         }
     }
 
+    @Test func legacyChineseMonthHierarchyIsStillSkipped() throws {
+        try withTemporaryDirectory { directory in
+            let dateFolder = directory.appendingPathComponent(
+                "一月/2024-01-01 00.00 - 2024-01-02 00.00",
+                isDirectory: true
+            )
+            try FileManager.default.createDirectory(
+                at: dateFolder,
+                withIntermediateDirectories: true
+            )
+            try writeFixture("IMG_20240101_120000.JPG", in: dateFolder)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(plan.groups.isEmpty)
+            #expect(plan.unclassified.isEmpty)
+            #expect(plan.scannedFileCount == 0)
+        }
+    }
+
     @Test func generatedYearHierarchyIsSkippedOnRescan() throws {
         try withTemporaryDirectory { directory in
             try writeDailyFixtures(datesAcrossSevenMonths16, in: directory)
@@ -565,7 +589,7 @@ private let datesAcrossTwoYears16 = [
             )
             _ = try FileMover.execute(firstPlan)
             #expect(FileManager.default.fileExists(
-                atPath: directory.appendingPathComponent("2024/一月").path
+                atPath: directory.appendingPathComponent("2024/01月").path
             ))
 
             let secondPlan = try Planner.makePlan(
@@ -582,7 +606,7 @@ private let datesAcrossTwoYears16 = [
     @Test func ordinaryFoldersNamedLikeAYearOrMonthAreStillScanned() throws {
         try withTemporaryDirectory { directory in
             let yearFolder = directory.appendingPathComponent("2024", isDirectory: true)
-            let monthFolder = directory.appendingPathComponent("一月", isDirectory: true)
+            let monthFolder = directory.appendingPathComponent("01月", isDirectory: true)
             for folder in [yearFolder, monthFolder] {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             }
@@ -603,7 +627,7 @@ private let datesAcrossTwoYears16 = [
     @Test func regularFileBlockingAMonthFolderIsReportedDuringPlanning() throws {
         try withTemporaryDirectory { directory in
             try writeDailyFixtures(datesInJanuary16, in: directory)
-            let blocked = try writeFixture("一月", content: "not a folder", in: directory)
+            let blocked = try writeFixture("01月", content: "not a folder", in: directory)
 
             do {
                 _ = try Planner.makePlan(
@@ -797,10 +821,10 @@ private let datesAcrossTwoYears16 = [
             #expect(plan.usesMonthOrYearFolders)
             #expect(plan.groups[12].moves.first?.filename == "IMG_20240101_010000.JPG")
             #expect(plan.groups[12].relativeDirectoryPath
-                == "2023/十二月/2023-12-31 02.00 - 2024-01-01 02.00")
+                == "2023/12月/2023-12-31 02.00 - 2024-01-01 02.00")
             #expect(plan.groups[13].moves.first?.filename == "IMG_20240102_010000.JPG")
             #expect(plan.groups[13].relativeDirectoryPath
-                == "2024/一月/2024-01-01 02.00 - 2024-01-02 02.00")
+                == "2024/01月/2024-01-01 02.00 - 2024-01-02 02.00")
         }
     }
 

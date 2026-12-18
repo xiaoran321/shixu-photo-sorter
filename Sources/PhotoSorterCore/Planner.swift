@@ -55,6 +55,13 @@ public enum Planner {
     )
 
     private static let monthNames = [
+        "01月", "02月", "03月", "04月", "05月", "06月",
+        "07月", "08月", "09月", "10月", "11月", "12月"
+    ]
+
+    /// Month folder names written by older versions are still recognized as
+    /// generated hierarchy so an upgrade does not re-sort those folders.
+    private static let legacyMonthNames = [
         "一月", "二月", "三月", "四月", "五月", "六月",
         "七月", "八月", "九月", "十月", "十一月", "十二月"
     ]
@@ -572,7 +579,9 @@ public enum Planner {
         name: String,
         fileManager: FileManager
     ) -> Bool {
-        guard monthNames.contains(name) else { return false }
+        guard monthNames.contains(name) || legacyMonthNames.contains(name) else {
+            return false
+        }
         guard let children = try? fileManager.contentsOfDirectory(
             at: url,
             includingPropertiesForKeys: resourceKeys,
@@ -586,7 +595,7 @@ public enum Planner {
         }
     }
 
-    /// A generated year folder contains only Chinese month folders that each
+    /// A generated year folder contains only generated month folders that each
     /// look like generated month folders. A normal folder named `2026` with
     /// photos inside is therefore still scanned.
     private static func looksLikeGeneratedYearDirectory(

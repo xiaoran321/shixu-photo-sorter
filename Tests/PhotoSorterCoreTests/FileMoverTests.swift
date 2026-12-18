@@ -342,7 +342,7 @@ import Testing
             #expect(result.createdDirectoryURLs.count == 24)
             let firstDestination = try #require(result.moved.first?.destination)
             #expect(firstDestination.path.contains(
-                "/2024/一月/2024-01-01 00.00 - 2024-01-02 00.00/IMG_20240101_120000.JPG"
+                "/2024/01月/2024-01-01 00.00 - 2024-01-02 00.00/IMG_20240101_120000.JPG"
             ))
             let yearFolder = directory.appendingPathComponent("2024", isDirectory: true)
             #expect(FileManager.default.fileExists(atPath: yearFolder.path))
