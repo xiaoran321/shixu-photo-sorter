@@ -6,12 +6,16 @@ private struct CompletedFolder: Identifiable {
     let count: Int
     let renamedCount: Int
     let exifCount: Int
+    let xmpCount: Int
     var id: String { name }
 
     var detailText: String {
         var details = ["\(count) 个文件"]
         if exifCount > 0 {
             details.append("含 \(exifCount) 个 EXIF 时间")
+        }
+        if xmpCount > 0 {
+            details.append("含 \(xmpCount) 个 XMP")
         }
         if renamedCount > 0 {
             details.append("\(renamedCount) 个重名改名")
@@ -91,7 +95,7 @@ struct CompletionView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            if result.exifCount > 0 || result.renamedCount > 0 {
+            if result.exifCount > 0 || result.xmpCount > 0 || result.renamedCount > 0 {
                 Text(completionDetail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -109,6 +113,9 @@ struct CompletionView: View {
         if result.exifCount > 0 {
             parts.append("其中 \(result.exifCount) 个文件使用 EXIF 时间")
         }
+        if result.xmpCount > 0 {
+            parts.append("\(result.xmpCount) 个 XMP 附属文件随原片一起移动")
+        }
         if result.renamedCount > 0 {
             parts.append("\(result.renamedCount) 个重名文件已自动加序号，未覆盖已有文件")
         }
@@ -117,7 +124,7 @@ struct CompletionView: View {
 
     private var undoConfirmationMessage: String {
         """
-        将把 \(result.movedCount) 个文件移回原来的位置，并移除本次新建且已经变空的文件夹。
+        将把 \(result.movedCount) 个文件及随行的 XMP 附属文件移回原来的位置，并移除本次新建且已经变空的文件夹。
 
         如果整理后的文件已不在、原位置被占用，或原来的子文件夹已不存在，撤回会停止，不会覆盖任何文件。
         """
@@ -207,7 +214,10 @@ struct CompletionView: View {
                 name: name,
                 count: records.count,
                 renamedCount: records.filter(\.wasRenamed).count,
-                exifCount: records.filter { $0.timeSource.isEXIF }.count
+                exifCount: records.filter { $0.timeSource.isEXIF }.count,
+                xmpCount: records.reduce(0) {
+                    $0 + $1.companions.filter { $0.kind == .xmp }.count
+                }
             )
         }
         .sorted { lhs, rhs in

@@ -43,6 +43,10 @@ struct SnapshotTool {
             model.setChoice(.oneDay)
         }
         if mode != "welcome" {
+            // README previews show the opt-in XMP companion switch enabled.
+            model.setMoveXMPCompanions(true)
+        }
+        if mode != "welcome" {
             model.selectFolder(fixture)
             try await waitUntil { !model.isScanning && (model.plan != nil || model.errorMessage != nil) }
             if let error = model.errorMessage {

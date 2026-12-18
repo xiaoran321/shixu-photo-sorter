@@ -39,8 +39,11 @@ struct ReadyView: View {
         let hierarchyNote = current.usesMonthOrYearFolders
             ? "本次日期文件夹超过 15 个，已按月份或年份分层。"
             : ""
+        let xmpNote = current.xmpCount > 0
+            ? "\(current.xmpCount) 个 XMP 附属文件会随原片一起移动。"
+            : ""
         return """
-        将把 \(current.movableCount) 个文件移动到 \(current.groups.count) 个时间文件夹中。\(hierarchyNote)这是移动，不是复制；来自根目录和各个子目录的文件都会出现在对应的时间文件夹内。
+        将把 \(current.movableCount) 个文件移动到 \(current.groups.count) 个时间文件夹中。\(hierarchyNote)\(xmpNote)这是移动，不是复制；来自根目录和各个子目录的文件都会出现在对应的时间文件夹内。
 
         不会覆盖已有文件；重名文件会自动加序号。无法识别的文件留在原处。整理完成后可在完成页撤回这一次整理，但撤回只对当前完成页有效，请确认预览后再继续。
         """
@@ -79,6 +82,13 @@ private struct SettingsCard: View {
             }
             .animation(.easeInOut(duration: 0.16), value: model.choice)
 
+            XMPCompanionToggleRow(
+                enabled: model.moveXMPCompanions,
+                xmpCount: plan.xmpCount
+            ) {
+                model.setMoveXMPCompanions(!model.moveXMPCompanions)
+            }
+
             Divider()
 
             HStack(spacing: 10) {
@@ -112,6 +122,70 @@ private struct SettingsCard: View {
         .shixuCard(cornerRadius: 16)
     }
 
+}
+
+private struct XMPCompanionToggleRow: View {
+    let enabled: Bool
+    let xmpCount: Int
+    let onToggle: () -> Void
+
+    private var detailText: String {
+        if enabled {
+            return xmpCount > 0
+                ? "将随原片移动 \(xmpCount) 个 .xmp，并同步改名"
+                : "已开启；本次预览没有找到可配对的同名 .xmp"
+        }
+        return "关闭时 .xmp 留在原处，不参与整理"
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "paperclip")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(enabled ? Color.brandBlue : Color.secondary)
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("同时移动同名 XMP")
+                    .font(.system(size: 12.5, weight: .medium))
+                Text(detailText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(action: onToggle) {
+                Capsule(style: .continuous)
+                    .fill(enabled ? Color.brandOrange : Color.primary.opacity(0.18))
+                    .frame(width: 38, height: 22)
+                    .overlay(alignment: enabled ? .trailing : .leading) {
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 18, height: 18)
+                            .padding(2)
+                            .shadow(color: Color.black.opacity(0.18), radius: 2, x: 0, y: 1)
+                    }
+            }
+            .buttonStyle(PlainPressButtonStyle())
+            .animation(.easeInOut(duration: 0.16), value: enabled)
+            .accessibilityLabel("同时移动同名 XMP 附属文件")
+            .accessibilityValue(enabled ? "开启" : "关闭")
+            .help("开启后，与原片同目录、同主文件名的 .xmp 会一起移动并在重名时同步改名；不会移动 .acr 文件。")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(enabled ? 0.045 : 0.025))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        )
+    }
 }
 
 private struct IntervalSegmentedControl: View {
@@ -318,7 +392,8 @@ private struct PreviewCard: View {
 
     private var previewSubtitle: String {
         let hierarchy = plan.usesMonthOrYearFolders ? " · 已按月份/年份分层" : ""
-        return "\(plan.groups.count) 个时间文件夹 · \(plan.movableCount) 个文件 · 已扫描子目录\(hierarchy)"
+        let xmp = plan.xmpCount > 0 ? " · XMP 随行 \(plan.xmpCount)" : ""
+        return "\(plan.groups.count) 个时间文件夹 · \(plan.movableCount) 个文件 · 已扫描子目录\(hierarchy)\(xmp)"
     }
 
     @ViewBuilder
@@ -375,6 +450,9 @@ private struct PreviewCard: View {
         if plan.exifCount > 0 {
             parts.append("\(plan.exifCount) 个文件回退使用 EXIF 时间")
         }
+        if plan.xmpCount > 0 {
+            parts.append("\(plan.xmpCount) 个 XMP 附属文件随原片移动")
+        }
         if plan.renamedCount > 0 {
             parts.append("\(plan.renamedCount) 个重名文件自动加序号")
         }
@@ -390,6 +468,10 @@ private struct GroupRow: View {
 
     private var exifCount: Int {
         group.moves.filter { $0.timeSource.isEXIF }.count
+    }
+
+    private var xmpCount: Int {
+        group.moves.reduce(0) { $0 + $1.companions.filter { $0.kind == .xmp }.count }
     }
 
     var body: some View {
@@ -414,6 +496,10 @@ private struct GroupRow: View {
                             Text("\(group.moves.count) 个文件")
                             if exifCount > 0 {
                                 Text("· 含 \(exifCount) 个 EXIF 时间")
+                                    .foregroundStyle(Color.brandBlue)
+                            }
+                            if xmpCount > 0 {
+                                Text("· 含 \(xmpCount) 个 XMP")
                                     .foregroundStyle(Color.brandBlue)
                             }
                             if group.moves.contains(where: \.wasRenamed) {
@@ -495,6 +581,13 @@ private struct PlannedFileRow: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                if !move.companions.isEmpty {
+                    Label(companionDetail, systemImage: "paperclip")
+                        .font(.caption2)
+                        .foregroundStyle(Color.brandBlue)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
 
             Spacer(minLength: 8)
@@ -521,6 +614,13 @@ private struct PlannedFileRow: View {
             return "来自 \(path)"
         }
         return "原名：\(move.filename)"
+    }
+
+    private var companionDetail: String {
+        "随行 " + move.companions
+            .filter { $0.kind == .xmp }
+            .map(\.destinationFilename)
+            .joined(separator: "、")
     }
 }
 

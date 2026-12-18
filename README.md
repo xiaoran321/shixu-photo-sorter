@@ -2,7 +2,7 @@
   <img src="docs/icon-1024.png" width="136" alt="时序应用图标">
   <h1>时序 · Shixu</h1>
   <p><strong>把相机原片，按拍摄时刻归位。</strong></p>
-  <p>把大文件夹拖入窗口，递归扫描所有子目录中的照片，<br>优先按文件名、没有时按 EXIF 时间建立时间子文件夹；日期文件夹较多时自动按月、年分层，整理完成后可撤回。</p>
+  <p>把大文件夹拖入窗口，递归扫描所有子目录中的照片，<br>优先按文件名、没有时按 EXIF 时间建立时间子文件夹；日期文件夹较多时自动按月、年分层，整理完成后可撤回，并可选择让同名 XMP 随原片移动。</p>
   <p>原生 macOS 应用 · Apple 芯片与 Intel · 数据只在本机处理</p>
   <p><a href="https://github.com/xiaoran321/shixu-photo-sorter/releases/latest"><strong>下载最新版 DMG</strong></a> · <a href="https://github.com/xiaoran321/shixu-photo-sorter">GitHub 仓库</a> · <a href="https://github.com/xiaoran321/shixu-photo-sorter/issues">反馈问题</a></p>
   <p><a href="https://github.com/xiaoran321/shixu-photo-sorter/actions/workflows/ci.yml"><img src="https://github.com/xiaoran321/shixu-photo-sorter/actions/workflows/ci.yml/badge.svg" alt="CI 状态"></a></p>
@@ -22,6 +22,7 @@
 - **月/年自动分层**：本次生成的日期时间文件夹超过 **15** 个时，按中文月份（一月…十二月）放入月份目录；如果这些月份跨不同年份或月份目录超过 **6** 个，再在上层加年份目录（如 `2024/一月/…`）。
 - **不重复整理已分类文件夹**：根目录中的时间文件夹，以及识别为应用生成的月份/年份层级，会整体跳过；更深层的普通同名目录仍会扫描。
 - **撤回刚完成的整理**：完成页提供“撤回本次整理”，把文件移回原路径，并移除本次新建且已空的文件夹。只保留当前完成页的最近一次整理；原位置被占用或文件缺失时会停止，不覆盖任何文件。
+- **同名 XMP 可选随行**：默认关闭的“同时移动同名 XMP”开关开启后，同目录、同主文件名的 `.xmp` 会随原片进入同一日期文件夹；原片因重名改为 `(2)` 时，XMP 同步改为 `(2).xmp`，撤回时也一起移回。关闭时 `.xmp` 不参与整理并留在原处。
 - **不会悄悄覆盖**：目标位置有同名文件时，新移入的文件自动使用 `文件名 (2).扩展名`、`文件名 (3).扩展名`。
 - **可恢复的失败处理**：移动中途出错时，程序会尝试把本次已经移动的文件放回原位，并报告未能恢复的项目。
 - **本地处理**：不联网、不上传文件；图片元数据只用 macOS 自带的 ImageIO 在本机读取。
@@ -30,11 +31,11 @@
 
 **系统要求**：macOS 13 或更新版本；Universal 版本支持 Apple 芯片与 Intel Mac。
 
-1. 从 [v1.3.0 发布页](https://github.com/xiaoran321/shixu-photo-sorter/releases/tag/v1.3.0) 下载 [Shixu-1.3.0-macOS-universal.dmg](https://github.com/xiaoran321/shixu-photo-sorter/releases/download/v1.3.0/Shixu-1.3.0-macOS-universal.dmg)，同页也提供 `Shixu-1.3.0-macOS-universal.dmg.sha256`。
+1. 从 [v1.4.0 发布页](https://github.com/xiaoran321/shixu-photo-sorter/releases/tag/v1.4.0) 下载 [Shixu-1.4.0-macOS-universal.dmg](https://github.com/xiaoran321/shixu-photo-sorter/releases/download/v1.4.0/Shixu-1.4.0-macOS-universal.dmg)，同页也提供 `Shixu-1.4.0-macOS-universal.dmg.sha256`。
 2. 打开 DMG，把“时序”拖入 Applications（应用程序）文件夹。
 3. 推出磁盘映像，从“应用程序”或启动台打开“时序”。
 
-本次 v1.3.0 的 SHA-256：`5062d0f8463012aac0c3b0904e708ef8006bc130e3b5247e55bdb6e5292f7890`。
+本次 v1.4.0 的 SHA-256：`51b4144e30ea7523fa29526508ba587dc39e5fa06b4ae01b42a6767d31939a71`。
 
 ### 关于首次打开时的安全提示
 
@@ -51,13 +52,14 @@
 
 1. 把包含子目录的大文件夹拖入窗口，或点击“选择文件夹…”。
 2. 在“分类间隔”里选择预设，或选择“自定义”并输入分钟数（1–1440）。
-3. 查看“整理预览”：
+3. 按需打开或关闭“同时移动同名 XMP”。开启后这一行会显示本次将随原片移动多少个 `.xmp`；这个开关会记住，下次打开应用时保持。
+4. 查看“整理预览”：
    - 展开任一文件夹行，可以看到将移入的文件名、时间、来源（文件名，或 EXIF 拍摄/数字化/修改时间），以及目标日期文件夹的完整相对路径（含可能的月份/年份层）。
    - “可整理文件”“EXIF 回退”“将创建文件夹”“留在原处”显示数量统计。
    - 无法识别的文件会列在“留在原处”区域，可以展开查看原因。
-4. 如果更改了分类间隔，预览会重新计算。
-5. 点击“整理 N 个文件”，阅读确认提示，再点击“移动 N 个文件”。
-6. 完成后可以：
+5. 如果更改了分类间隔或 XMP 开关，预览会重新计算。
+6. 点击“整理 N 个文件”，阅读确认提示，再点击“移动 N 个文件”。
+7. 完成后可以：
    - 点击“撤回本次整理”并确认，文件会沿原路径移回，并移走本次新建且已空的文件夹。
    - 点击“在访达中查看”核对分类结果。
    - 点击“整理其他文件夹…”，或直接拖入另一个大文件夹。
@@ -110,6 +112,18 @@
 - 撤回前会先检查全部文件：如果整理后的文件已不存在/不再是普通文件，原位置被同名项目占用，或原来的子文件夹已不存在，撤回会停止，不覆盖任何文件，已整理的文件保持原位。
 - 如果撤回过程中移动失败，会尝试把已经移回的文件恢复到整理后的位置，并报告需要手动核对的项目。
 - 撤回入口只对**当前完成页的最近一次成功整理**有效；重新选择文件夹或退出应用后不可用。没有跨重启的多级撤销历史。
+
+### 同名 XMP 随行（可选）
+
+“同时移动同名 XMP”开关默认关闭，位于“分类间隔”下方，并会写入应用偏好设置：
+
+- **关闭时**：`.xmp` 不参与整理、不进入预览，也不跟随原片移动，全部留在原处。
+- **开启时**：只配对**同一源目录、同主文件名**的 XMP，例如 `100LEICA/IMG_1234.ARW` 与 `100LEICA/IMG_1234.xmp`。XMP 会进入原片的同一个目标文件夹；原片因重名改为 `IMG_1234 (2).ARW` 时，XMP 同步改为 `IMG_1234 (2).xmp`。
+- **冲突处理**：文件名分配会同时检查原片和 XMP 的目标位置。即使原片文件名空闲，只要同名 `.xmp` 已存在，也会为两者一起选择下一个序号，不覆盖已有文件。
+- **没有唯一配对时**：找不到同名原片的孤立 `.xmp` 会留在原处，并在“留在原处”中说明；同一目录出现多个同主文件名原片时，也无法确定归属，XMP 同样留在原处并列出原因。原片本身不符合时间规则、不会移动时，它的 XMP 会随原片留在原处，不单独移动。
+- **撤回**：开启随行的 XMP 会和原片一起移回原路径；如果任一随行 XMP 已缺失、原位置被占用，整个撤回会停止，不覆盖文件。首次移动中途失败时，也会把已经移动的原片和 XMP 一起恢复。
+- **范围**：当前只处理 `.xmp`，不处理 Lightroom Classic 15.0+ 可能产生的 `.acr` 附属文件，也不处理 `.lrcat-data`。复制或移动照片时如需完整保留 AI 蒙版、降噪等重度编辑，还应自行保留这些文件。
+- 只识别 Lightroom Classic 常见的“去掉原片扩展名再加 `.xmp`”命名，例如 `IMG_1234.ARW` 对应 `IMG_1234.xmp`；不会把 `IMG_1234.ARW.xmp` 当作同一原片的 XMP。
 
 ## 时间从哪里来：文件名优先，EXIF 回退
 
@@ -181,13 +195,14 @@
 
 ## 已知限制与下一步
 
-本轮已实现“递归扫描所有子目录、日期文件夹过多时按月/年分层、文件名时间优先、EXIF 时间回退、撤回当前整理”：
+本轮已实现“递归扫描所有子目录、日期文件夹过多时按月/年分层、文件名时间优先、EXIF 时间回退、撤回当前整理、可选 XMP 随行”：
 
 - 暂不按相机、镜头、焦段等信息继续细分。
 - 撤回入口只在当前完成页有效；重新选择文件夹或退出应用后不能撤回，也不提供多级撤销/重做。
 - 原位置的空子目录在整理和撤回后都会保留；不会把文件从所选大文件夹以外自动归集进来。
 - 根目录中名称符合已生成时间文件夹格式的目录会被整体跳过，即使它不是本应用生成的。
 - 月份/年份层是在一次计划中生成了超过 15 个日期时间文件夹时才启用；之前已存在并被跳过的日期文件夹不参与本次阈值计算，也不会被自动重组。
+- XMP 随行需要手动开启，且只处理 Lightroom Classic 去扩展名的同名 `.xmp`；不处理 `.acr`、`.lrcat-data` 或其他命名方式的附属文件。
 - EXIF 能否读取取决于 macOS ImageIO 对图片/RAW 格式的支持；无法读取的文件若文件名也没有时间，会留在原处。
 - 发布包未使用 Developer ID 签名或公证，首次启动可能需要在系统设置中确认。
 
@@ -202,15 +217,15 @@ git clone https://github.com/xiaoran321/shixu-photo-sorter.git
 cd shixu-photo-sorter
 
 swift test                         # 核心分类、文件移动与界面模型测试
-VERSION=1.3.0 ./scripts/build_app.sh   # 构建 Universal .app，临时签名并校验
-VERSION=1.3.0 ./scripts/build_dmg.sh   # 生成、挂载并校验 DMG 与 SHA-256
+VERSION=1.4.0 ./scripts/build_app.sh   # 构建 Universal .app，临时签名并校验
+VERSION=1.4.0 ./scripts/build_dmg.sh   # 生成、挂载并校验 DMG 与 SHA-256
 ```
 
 构建产物：
 
 - 应用：`.build/release-bundle/时序.app`
-- 磁盘映像：`dist/Shixu-1.3.0-macOS-universal.dmg`
-- 校验文件：`dist/Shixu-1.3.0-macOS-universal.dmg.sha256`
+- 磁盘映像：`dist/Shixu-1.4.0-macOS-universal.dmg`
+- 校验文件：`dist/Shixu-1.4.0-macOS-universal.dmg.sha256`
 
 生成应用图标（可选，需要安装了 Pillow 的 Python）：
 
@@ -231,7 +246,7 @@ TZ=Asia/Shanghai swift run SnapshotTool hierarchy /path/to/demo-folder /private/
 
 | 路径 | 作用 |
 | --- | --- |
-| `Sources/PhotoSorterCore/` | 文件名与 EXIF 时间解析、递归扫描与只读预览、时间窗口、月/年层级、移动、撤回与失败恢复 |
+| `Sources/PhotoSorterCore/` | 文件名与 EXIF 时间解析、递归扫描与只读预览、时间窗口、月/年层级、XMP 配对、移动、撤回与失败恢复 |
 | `Sources/ShixuUI/` | SwiftUI 界面、拖放处理、预览/执行状态模型 |
 | `Sources/Shixu/` | 应用入口 |
 | `Tests/PhotoSorterCoreTests/` | 解析、边界、时区、冲突、移动与回滚测试 |
@@ -246,7 +261,7 @@ TZ=Asia/Shanghai swift run SnapshotTool hierarchy /path/to/demo-folder /private/
 
 ```text
 swift test
-Test run with 64 tests: 54 core tests + 10 UI model tests, all passed.
+Test run with 73 tests: 61 core tests + 12 UI model tests, all passed.
 ```
 
 GitHub Actions 的持续集成配置位于 `.github/workflows/ci.yml`。

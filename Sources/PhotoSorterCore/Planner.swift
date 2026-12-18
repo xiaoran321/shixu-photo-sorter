@@ -20,6 +20,15 @@ public enum Planner {
         let matchedText: String
         let timeSource: TimeSource
         let window: DateWindow
+        var xmpSource: URL?
+    }
+
+    private struct SidecarFile {
+        let url: URL
+        let filename: String
+        let relativePath: String
+        let directoryPath: String
+        let baseKey: String
     }
 
     private struct GroupDraft {
@@ -53,7 +62,8 @@ public enum Planner {
     public static func makePlan(
         folderURL: URL,
         intervalMinutes: Int,
-        timeZone: TimeZone = .current
+        timeZone: TimeZone = .current,
+        moveXMPCompanions: Bool = false
     ) throws -> SortPlan {
         guard let schedule = try? GroupingSchedule(intervalMinutes: intervalMinutes) else {
             throw PlannerError.invalidInterval(intervalMinutes)
@@ -74,6 +84,9 @@ public enum Planner {
         let keySet = Set(resourceKeys)
         var candidates: [Candidate] = []
         var unclassified: [UnclassifiedFile] = []
+        var sidecarFiles: [SidecarFile] = []
+        var photoCountsByKey: [String: Int] = [:]
+        var candidateIndexByKey: [String: Int] = [:]
         var scannedFileCount = 0
 
         func recordUnclassified(
@@ -185,6 +198,29 @@ public enum Planner {
                     continue
                 }
 
+                if isXMPFilename(filename) {
+                    // XMP files are metadata sidecars, never photo candidates.
+                    // With the switch off they stay beside the original and do
+                    // not participate in the plan at all.
+                    if moveXMPCompanions {
+                        sidecarFiles.append(
+                            SidecarFile(
+                                url: url,
+                                filename: filename,
+                                relativePath: relativePath,
+                                directoryPath: url.deletingLastPathComponent().path,
+                                baseKey: normalizedBaseName(filename)
+                            )
+                        )
+                    }
+                    continue
+                }
+
+                let photoKey = pairingKey(
+                    directoryPath: url.deletingLastPathComponent().path,
+                    baseName: normalizedBaseName(filename)
+                )
+                photoCountsByKey[photoKey, default: 0] += 1
                 scannedFileCount += 1
                 let capturedAt: Date
                 let matchedText: String
@@ -221,13 +257,66 @@ public enum Planner {
                         capturedAt: capturedAt,
                         matchedText: matchedText,
                         timeSource: timeSource,
-                        window: window
+                        window: window,
+                        xmpSource: nil
                     )
                 )
+                candidateIndexByKey[photoKey] = candidates.count - 1
             }
         }
 
         try walk(root, relativePrefix: "", isTopLevel: true)
+
+        if moveXMPCompanions {
+            for sidecar in sidecarFiles {
+                let key = pairingKey(
+                    directoryPath: sidecar.directoryPath,
+                    baseName: sidecar.baseKey
+                )
+                let matchingPhotoCount = photoCountsByKey[key] ?? 0
+                if matchingPhotoCount == 0 {
+                    scannedFileCount += 1
+                    unclassified.append(
+                        UnclassifiedFile(
+                            url: sidecar.url,
+                            filename: sidecar.filename,
+                            reason: .orphanXMP,
+                            relativePath: sidecar.relativePath
+                        )
+                    )
+                } else if matchingPhotoCount > 1 {
+                    scannedFileCount += 1
+                    unclassified.append(
+                        UnclassifiedFile(
+                            url: sidecar.url,
+                            filename: sidecar.filename,
+                            reason: .ambiguousXMP,
+                            relativePath: sidecar.relativePath
+                        )
+                    )
+                } else if let index = candidateIndexByKey[key] {
+                    if candidates[index].xmpSource == nil {
+                        candidates[index].xmpSource = sidecar.url
+                    } else {
+                        // A second sidecar spelling matches the same photo.
+                        // Keep the first pairing deterministic and surface the
+                        // extra file instead of silently moving it.
+                        scannedFileCount += 1
+                        unclassified.append(
+                            UnclassifiedFile(
+                                url: sidecar.url,
+                                filename: sidecar.filename,
+                                reason: .ambiguousXMP,
+                                relativePath: sidecar.relativePath
+                            )
+                        )
+                    }
+                }
+                // If the single matching photo did not qualify for moving,
+                // its sidecar simply stays beside it and is not counted as an
+                // independent unclassified file.
+            }
+        }
 
         let grouped = Dictionary(grouping: candidates, by: { $0.window.start })
         var drafts: [GroupDraft] = []
@@ -282,9 +371,21 @@ public enum Planner {
                 let allocation = allocateDestination(
                     filename: member.filename,
                     directoryURL: location.url,
+                    hasXMPCompanion: member.xmpSource != nil,
                     fileManager: fileManager,
                     reserved: &reservedDestinations
                 )
+                var companions: [CompanionMove] = []
+                if let xmpSource = member.xmpSource {
+                    companions.append(
+                        CompanionMove(
+                            source: xmpSource,
+                            destination: xmpDestinationURL(forPhotoDestination: allocation.url),
+                            kind: .xmp,
+                            wasRenamed: allocation.wasRenamed
+                        )
+                    )
+                }
                 moves.append(
                     PlannedMove(
                         source: member.url,
@@ -293,7 +394,8 @@ public enum Planner {
                         matchedText: member.matchedText,
                         wasRenamed: allocation.wasRenamed,
                         timeSource: member.timeSource,
-                        sourceRelativePath: member.relativePath
+                        sourceRelativePath: member.relativePath,
+                        companions: companions
                     )
                 )
             }
@@ -418,6 +520,32 @@ public enum Planner {
         ) != nil
     }
 
+    private static func isXMPFilename(_ filename: String) -> Bool {
+        (filename as NSString).pathExtension.lowercased() == "xmp"
+    }
+
+    /// `IMG_1234.ARW` and `IMG_1234.xmp` both normalize to `img_1234`.
+    private static func normalizedBaseName(_ filename: String) -> String {
+        let base = (filename as NSString).deletingPathExtension
+        return base.precomposedStringWithCanonicalMapping.lowercased()
+    }
+
+    private static func pairingKey(directoryPath: String, baseName: String) -> String {
+        let normalizedDirectory = directoryPath
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
+        return normalizedDirectory + "\u{0}" + baseName
+    }
+
+    /// Lightroom Classic's sidecar convention keeps the photo's base name and
+    /// replaces its final extension with `.xmp`.
+    private static func xmpDestinationURL(forPhotoDestination photoURL: URL) -> URL {
+        let base = (photoURL.lastPathComponent as NSString).deletingPathExtension
+        return photoURL
+            .deletingLastPathComponent()
+            .appendingPathComponent(base + ".xmp", isDirectory: false)
+    }
+
     private static func isPlainDirectory(_ url: URL, fileManager: FileManager) -> Bool {
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         return values?.isDirectory == true && values?.isSymbolicLink != true
@@ -479,6 +607,7 @@ public enum Planner {
     private static func allocateDestination(
         filename: String,
         directoryURL: URL,
+        hasXMPCompanion: Bool,
         fileManager: FileManager,
         reserved: inout Set<String>
     ) -> (url: URL, wasRenamed: Bool) {
@@ -502,9 +631,24 @@ public enum Planner {
                 isDirectory: false
             )
             let key = destinationKey(for: candidateURL)
-            if !reserved.contains(key),
-               !fileManager.fileExists(atPath: candidateURL.path) {
+            let companionURL = hasXMPCompanion
+                ? xmpDestinationURL(forPhotoDestination: candidateURL)
+                : nil
+            let companionKey = companionURL.map(destinationKey(for:))
+            let photoIsFree = !reserved.contains(key)
+                && !fileManager.fileExists(atPath: candidateURL.path)
+            let companionIsFree: Bool
+            if let companionURL, let companionKey {
+                companionIsFree = !reserved.contains(companionKey)
+                    && !fileManager.fileExists(atPath: companionURL.path)
+            } else {
+                companionIsFree = true
+            }
+            if photoIsFree && companionIsFree {
                 reserved.insert(key)
+                if let companionKey {
+                    reserved.insert(companionKey)
+                }
                 return (candidateURL, attempt > 1)
             }
             attempt += 1

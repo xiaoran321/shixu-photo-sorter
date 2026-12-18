@@ -356,4 +356,114 @@ import Testing
             #expect(remaining == dayKeys.map { "IMG_\($0)_120000.JPG" }.sorted())
         }
     }
+
+    @Test func executeMovesXMPWithPhotoAndUndoRestoresBoth() throws {
+        try withTemporaryDirectory { directory in
+            let photo = try writeFixture("IMG_20240501_100000.ARW", content: "raw", in: directory)
+            let sidecar = try writeFixture("IMG_20240501_100000.xmp", content: "xmp", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+
+            let result = try FileMover.execute(plan)
+            let record = try #require(result.moved.first)
+            let companion = try #require(record.companions.first)
+
+            #expect(result.movedCount == 1)
+            #expect(result.xmpCount == 1)
+            #expect(companion.destination.deletingLastPathComponent().path
+                == record.destination.deletingLastPathComponent().path)
+            #expect(!FileManager.default.fileExists(atPath: photo.path))
+            #expect(!FileManager.default.fileExists(atPath: sidecar.path))
+            #expect(FileManager.default.fileExists(atPath: record.destination.path))
+            #expect(FileManager.default.fileExists(atPath: companion.destination.path))
+
+            let undoResult = try FileMover.undo(result)
+            #expect(undoResult.restoredCount == 1)
+            #expect(undoResult.restoredXMPCount == 1)
+            #expect(FileManager.default.fileExists(atPath: photo.path))
+            #expect(FileManager.default.fileExists(atPath: sidecar.path))
+            #expect(try String(contentsOf: photo, encoding: .utf8) == "raw")
+            #expect(try String(contentsOf: sidecar, encoding: .utf8) == "xmp")
+            #expect(!FileManager.default.fileExists(atPath: record.destination.path))
+            #expect(!FileManager.default.fileExists(atPath: companion.destination.path))
+        }
+    }
+
+    @Test func companionConflictAfterPreviewRollsBackPhoto() throws {
+        try withTemporaryDirectory { directory in
+            let photo = try writeFixture("IMG_20240501_100000.ARW", content: "raw", in: directory)
+            let sidecar = try writeFixture("IMG_20240501_100000.xmp", content: "xmp", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+            let move = try #require(plan.groups.first?.moves.first)
+            let companion = try #require(move.companions.first)
+            try FileManager.default.createDirectory(
+                at: companion.destination.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let blocker = try writeFixture(
+                companion.destination.lastPathComponent,
+                content: "blocker",
+                in: companion.destination.deletingLastPathComponent()
+            )
+
+            do {
+                _ = try FileMover.execute(plan)
+                Issue.record("Expected the XMP destination conflict to stop the move")
+            } catch let error as SortMoveError {
+                #expect(error.reason.contains("XMP"))
+                #expect(error.rollbackFailures.isEmpty)
+            } catch {
+                Issue.record("Unexpected error type: \(error)")
+            }
+
+            #expect(FileManager.default.fileExists(atPath: photo.path))
+            #expect(FileManager.default.fileExists(atPath: sidecar.path))
+            #expect(!FileManager.default.fileExists(atPath: move.destination.path))
+            #expect(FileManager.default.fileExists(atPath: companion.destination.path))
+            #expect(try String(contentsOf: blocker, encoding: .utf8) == "blocker")
+        }
+    }
+
+    @Test func undoRefusesWhenMovedXMPIsMissing() throws {
+        try withTemporaryDirectory { directory in
+            try writeFixture("IMG_20240501_100000.ARW", content: "raw", in: directory)
+            try writeFixture("IMG_20240501_100000.xmp", content: "xmp", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+            let result = try FileMover.execute(plan)
+            let record = try #require(result.moved.first)
+            let companion = try #require(record.companions.first)
+            try FileManager.default.removeItem(at: companion.destination)
+
+            do {
+                _ = try FileMover.undo(result)
+                Issue.record("Expected undo to fail when a moved XMP is missing")
+            } catch let error as SortMoveError {
+                #expect(error.reason.contains("已不存在"))
+                #expect(error.rollbackFailures.isEmpty)
+            } catch {
+                Issue.record("Unexpected error type: \(error)")
+            }
+
+            // Preflight aborts the complete undo: the photo stays sorted.
+            #expect(FileManager.default.fileExists(atPath: record.destination.path))
+            #expect(!FileManager.default.fileExists(atPath: record.source.path))
+            #expect(FileManager.default.fileExists(
+                atPath: record.destination.deletingLastPathComponent().path
+            ))
+        }
+    }
 }

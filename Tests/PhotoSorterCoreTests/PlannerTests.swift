@@ -623,4 +623,130 @@ private let datesAcrossTwoYears16 = [
             }
         }
     }
+
+    @Test func xmpSwitchOffLeavesSidecarsAloneAndOnPairsThem() throws {
+        try withTemporaryDirectory { directory in
+            let photo = try writeFixture("IMG_20240501_100000.ARW", content: "raw", in: directory)
+            let sidecar = try writeFixture("IMG_20240501_100000.xmp", content: "xmp", in: directory)
+
+            let off = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: false
+            )
+            #expect(off.movableCount == 1)
+            #expect(off.xmpCount == 0)
+            #expect(off.unclassified.isEmpty)
+            #expect(off.groups.first?.moves.first?.companions.isEmpty == true)
+
+            let on = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+            #expect(on.movableCount == 1)
+            #expect(on.xmpCount == 1)
+            #expect(on.unclassified.isEmpty)
+
+            let move = try #require(on.groups.first?.moves.first)
+            let companion = try #require(move.companions.first)
+            #expect(move.companions.count == 1)
+            #expect(companion.kind == .xmp)
+            #expect(
+                companion.source.resolvingSymlinksInPath()
+                    == sidecar.resolvingSymlinksInPath()
+            )
+            #expect(companion.destinationFilename == "IMG_20240501_100000.xmp")
+            #expect(companion.destination.deletingLastPathComponent().path
+                == on.groups.first?.directoryURL.path)
+            #expect(!companion.wasRenamed)
+
+            // Planning is read-only for both the photo and its sidecar.
+            #expect(FileManager.default.fileExists(atPath: photo.path))
+            #expect(FileManager.default.fileExists(atPath: sidecar.path))
+        }
+    }
+
+    @Test func xmpConflictSuffixesPhotoAndSidecarTogether() throws {
+        try withTemporaryDirectory { directory in
+            try writeFixture("IMG_20240501_100000.ARW", content: "new raw", in: directory)
+            try writeFixture("IMG_20240501_100000.xmp", content: "new xmp", in: directory)
+            let groupDirectory = directory
+                .appendingPathComponent("2024-05-01 10.00 - 2024-05-01 11.00", isDirectory: true)
+            try FileManager.default.createDirectory(at: groupDirectory, withIntermediateDirectories: true)
+            let existingSidecar = try writeFixture(
+                "IMG_20240501_100000.xmp",
+                content: "existing xmp",
+                in: groupDirectory
+            )
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+            let move = try #require(plan.groups.first?.moves.first)
+            let companion = try #require(move.companions.first)
+
+            #expect(move.wasRenamed)
+            #expect(move.destinationFilename == "IMG_20240501_100000 (2).ARW")
+            #expect(companion.wasRenamed)
+            #expect(companion.destinationFilename == "IMG_20240501_100000 (2).xmp")
+            #expect(try String(contentsOf: existingSidecar, encoding: .utf8) == "existing xmp")
+        }
+    }
+
+    @Test func orphanAndAmbiguousXMPsStayInPlaceWithReasons() throws {
+        try withTemporaryDirectory { directory in
+            try writeFixture("IMG_20240501_100000.ARW", content: "raw", in: directory)
+            try writeFixture("IMG_20240501_100000.CR2", content: "other raw", in: directory)
+            try writeFixture("IMG_20240501_100000.xmp", content: "ambiguous", in: directory)
+            try writeFixture("IMG_ORPHAN.xmp", content: "orphan 1", in: directory)
+            try writeFixture("IMG_20240501_110000.xmp", content: "orphan 2", in: directory)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+
+            #expect(plan.movableCount == 2)
+            #expect(plan.xmpCount == 0)
+            #expect(plan.groups.first?.moves.allSatisfy { $0.companions.isEmpty } == true)
+
+            let ambiguous = plan.unclassified.first { $0.filename == "IMG_20240501_100000.xmp" }
+            #expect(ambiguous?.reason == .ambiguousXMP)
+            #expect(plan.unclassified.filter { $0.reason == .orphanXMP }.map(\.filename).sorted() == [
+                "IMG_20240501_110000.xmp",
+                "IMG_ORPHAN.xmp"
+            ])
+            #expect(plan.unclassified.allSatisfy {
+                $0.reason == .ambiguousXMP || $0.reason == .orphanXMP
+            })
+        }
+    }
+
+    @Test func sidecarBesideAnUnclassifiedPhotoStaysWithThatPhoto() throws {
+        try withTemporaryDirectory { directory in
+            try writeFixture("holiday.ARW", content: "raw", in: directory)
+            try writeFixture("holiday.xmp", content: "xmp", in: directory)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai,
+                moveXMPCompanions: true
+            )
+
+            #expect(plan.movableCount == 0)
+            #expect(plan.xmpCount == 0)
+            #expect(plan.unclassified.map(\.filename) == ["holiday.ARW"])
+            #expect(plan.unclassified.first?.reason == .noValidDate)
+            #expect(plan.unclassified.contains { $0.filename == "holiday.xmp" } == false)
+        }
+    }
 }

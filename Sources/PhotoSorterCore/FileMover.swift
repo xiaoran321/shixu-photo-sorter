@@ -10,6 +10,7 @@ public enum FileMover {
         let source: URL
         let destination: URL
         let timeSource: TimeSource
+        var companions: [CompanionMove] = []
     }
 
     private struct RestoredPair {
@@ -33,6 +34,18 @@ public enum FileMover {
                         failedItem: move.source,
                         reason: "预览之后源文件已不存在，或不再是普通文件。"
                     )
+                }
+                for companion in move.companions {
+                    var companionIsDirectory: ObjCBool = false
+                    guard fileManager.fileExists(
+                        atPath: companion.source.path,
+                        isDirectory: &companionIsDirectory
+                    ), !companionIsDirectory.boolValue else {
+                        throw SortMoveError(
+                            failedItem: companion.source,
+                            reason: "预览之后 XMP 附属文件已不存在，或不再是普通文件。"
+                        )
+                    }
                 }
             }
         }
@@ -105,6 +118,37 @@ public enum FileMover {
                             timeSource: move.timeSource
                         )
                     )
+
+                    for companion in move.companions {
+                        guard !fileManager.fileExists(atPath: companion.destination.path) else {
+                            throw SortMoveError(
+                                failedItem: companion.destination,
+                                reason: "目标位置已存在同名 XMP，未覆盖任何内容。"
+                            )
+                        }
+                        var companionIsDirectory: ObjCBool = false
+                        guard fileManager.fileExists(
+                            atPath: companion.source.path,
+                            isDirectory: &companionIsDirectory
+                        ), !companionIsDirectory.boolValue else {
+                            throw SortMoveError(
+                                failedItem: companion.source,
+                                reason: "XMP 附属文件已不存在，或不再是普通文件。"
+                            )
+                        }
+                        do {
+                            try fileManager.moveItem(
+                                at: companion.source,
+                                to: companion.destination
+                            )
+                        } catch {
+                            throw SortMoveError(
+                                failedItem: companion.source,
+                                reason: error.localizedDescription
+                            )
+                        }
+                        movedPairs[movedPairs.count - 1].companions.append(companion)
+                    }
                 }
             }
         } catch {
@@ -131,7 +175,8 @@ public enum FileMover {
                 source: pair.source,
                 destination: pair.destination,
                 wasRenamed: wasRenamed,
-                timeSource: pair.timeSource
+                timeSource: pair.timeSource,
+                companions: pair.companions
             )
         }
 
@@ -192,33 +237,16 @@ public enum FileMover {
         }
 
         for record in result.moved {
-            let destinationValues = try? record.destination.resourceValues(
-                forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+            try validateUndoItem(
+                source: record.source,
+                destination: record.destination,
+                fileManager: fileManager
             )
-            guard destinationValues?.isRegularFile == true,
-                  destinationValues?.isSymbolicLink != true else {
-                throw SortMoveError(
-                    failedItem: record.destination,
-                    reason: "整理后的文件已不存在或不再是普通文件，未执行撤回。"
-                )
-            }
-
-            guard !fileManager.fileExists(atPath: record.source.path) else {
-                throw SortMoveError(
-                    failedItem: record.source,
-                    reason: "原来的位置已被同名项目占用，未执行撤回，也没有覆盖它。"
-                )
-            }
-
-            let sourceDirectory = record.source.deletingLastPathComponent()
-            var parentIsDirectory: ObjCBool = false
-            guard fileManager.fileExists(
-                atPath: sourceDirectory.path,
-                isDirectory: &parentIsDirectory
-            ), parentIsDirectory.boolValue else {
-                throw SortMoveError(
-                    failedItem: sourceDirectory,
-                    reason: "原来的子文件夹已不存在，未执行撤回。请先恢复该文件夹，再重试。"
+            for companion in record.companions {
+                try validateUndoItem(
+                    source: companion.source,
+                    destination: companion.destination,
+                    fileManager: fileManager
                 )
             }
         }
@@ -226,23 +254,24 @@ public enum FileMover {
         var restoredPairs: [RestoredPair] = []
         do {
             for record in result.moved.reversed() {
-                guard !fileManager.fileExists(atPath: record.source.path) else {
-                    throw SortMoveError(
-                        failedItem: record.source,
-                        reason: "原来的位置在撤回过程中被占用，未覆盖它。"
+                for companion in record.companions.reversed() {
+                    try moveBackForUndo(
+                        from: companion.destination,
+                        to: companion.source,
+                        fileManager: fileManager
+                    )
+                    restoredPairs.append(
+                        RestoredPair(
+                            originalSource: companion.source,
+                            sortedDestination: companion.destination
+                        )
                     )
                 }
-                do {
-                    try fileManager.moveItem(
-                        at: record.destination,
-                        to: record.source
-                    )
-                } catch {
-                    throw SortMoveError(
-                        failedItem: record.destination,
-                        reason: error.localizedDescription
-                    )
-                }
+                try moveBackForUndo(
+                    from: record.destination,
+                    to: record.source,
+                    fileManager: fileManager
+                )
                 restoredPairs.append(
                     RestoredPair(
                         originalSource: record.source,
@@ -297,6 +326,63 @@ public enum FileMover {
         )
     }
 
+    private static func validateUndoItem(
+        source: URL,
+        destination: URL,
+        fileManager: FileManager
+    ) throws {
+        let destinationValues = try? destination.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+        )
+        guard destinationValues?.isRegularFile == true,
+              destinationValues?.isSymbolicLink != true else {
+            throw SortMoveError(
+                failedItem: destination,
+                reason: "整理后的文件已不存在或不再是普通文件，未执行撤回。"
+            )
+        }
+
+        guard !fileManager.fileExists(atPath: source.path) else {
+            throw SortMoveError(
+                failedItem: source,
+                reason: "原来的位置已被同名项目占用，未执行撤回，也没有覆盖它。"
+            )
+        }
+
+        let sourceDirectory = source.deletingLastPathComponent()
+        var parentIsDirectory: ObjCBool = false
+        guard fileManager.fileExists(
+            atPath: sourceDirectory.path,
+            isDirectory: &parentIsDirectory
+        ), parentIsDirectory.boolValue else {
+            throw SortMoveError(
+                failedItem: sourceDirectory,
+                reason: "原来的子文件夹已不存在，未执行撤回。请先恢复该文件夹，再重试。"
+            )
+        }
+    }
+
+    private static func moveBackForUndo(
+        from sortedDestination: URL,
+        to originalSource: URL,
+        fileManager: FileManager
+    ) throws {
+        guard !fileManager.fileExists(atPath: originalSource.path) else {
+            throw SortMoveError(
+                failedItem: originalSource,
+                reason: "原来的位置在撤回过程中被占用，未覆盖它。"
+            )
+        }
+        do {
+            try fileManager.moveItem(at: sortedDestination, to: originalSource)
+        } catch {
+            throw SortMoveError(
+                failedItem: sortedDestination,
+                reason: error.localizedDescription
+            )
+        }
+    }
+
     private static func rollbackUndo(
         restoredPairs: [RestoredPair],
         fileManager: FileManager
@@ -334,6 +420,28 @@ public enum FileMover {
         var failures: [String] = []
 
         for pair in movedPairs.reversed() {
+            for companion in pair.companions.reversed() {
+                do {
+                    guard !fileManager.fileExists(atPath: companion.source.path) else {
+                        throw NSError(
+                            domain: "Shixu.Rollback",
+                            code: 1,
+                            userInfo: [
+                                NSLocalizedDescriptionKey: "原位置已出现同名项目，未覆盖它"
+                            ]
+                        )
+                    }
+                    try fileManager.moveItem(
+                        at: companion.destination,
+                        to: companion.source
+                    )
+                } catch {
+                    failures.append(
+                        "\(companion.destination.path) → \(companion.source.path)：\(error.localizedDescription)"
+                    )
+                }
+            }
+
             do {
                 guard !fileManager.fileExists(atPath: pair.source.path) else {
                     throw NSError(

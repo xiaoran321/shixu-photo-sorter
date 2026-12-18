@@ -10,7 +10,8 @@ struct AppModelTests {
 
     private func makeModel(
         choice: IntervalChoice = .oneHour,
-        customMinutes: Int = 30
+        customMinutes: Int = 30,
+        moveXMPCompanions: Bool? = nil
     ) -> (AppModel, UserDefaults, String) {
         let suite = "app.shixu.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -18,7 +19,8 @@ struct AppModelTests {
             defaults: defaults,
             timeZone: shanghai,
             choice: choice,
-            customMinutes: customMinutes
+            customMinutes: customMinutes,
+            moveXMPCompanions: moveXMPCompanions
         )
         return (model, defaults, suite)
     }
@@ -342,6 +344,89 @@ struct AppModelTests {
 
             #expect(!FileManager.default.fileExists(atPath: yearFolder.path))
             #expect(model.plan?.movableCount == 16)
+            #expect(model.errorMessage == nil)
+        }
+    }
+
+    @Test func xmpSwitchDefaultsOffPersistsAndReplans() async throws {
+        try await withTemporaryFolder { folder in
+            try write("IMG_20240501_100000.ARW", in: folder)
+            try write("IMG_20240501_100000.xmp", in: folder)
+            let (model, defaults, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            #expect(!model.moveXMPCompanions)
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+            #expect(model.plan?.movableCount == 1)
+            #expect(model.plan?.xmpCount == 0)
+            #expect(model.plan?.unclassified.isEmpty == true)
+
+            model.setMoveXMPCompanions(true)
+            try await waitUntil {
+                !model.isScanning
+                    && model.plan?.xmpCount == 1
+                    && model.moveXMPCompanions
+            }
+            let move = try #require(model.plan?.groups.first?.moves.first)
+            #expect(move.companions.map(\.sourceFilename) == ["IMG_20240501_100000.xmp"])
+            #expect(defaults.bool(forKey: "shixu.moveXMPCompanions"))
+
+            // The preference is read back from UserDefaults by a new instance.
+            let reloaded = AppModel(
+                defaults: defaults,
+                timeZone: shanghai,
+                choice: .oneHour,
+                customMinutes: 30
+            )
+            #expect(reloaded.moveXMPCompanions)
+
+            model.setMoveXMPCompanions(false)
+            try await waitUntil {
+                !model.isScanning
+                    && model.plan?.xmpCount == 0
+                    && !model.moveXMPCompanions
+            }
+            #expect(model.plan?.movableCount == 1)
+            #expect(model.plan?.groups.first?.moves.first?.companions.isEmpty == true)
+        }
+    }
+
+    @Test func xmpCompanionMoveAndUndoThroughTheModel() async throws {
+        try await withTemporaryFolder { folder in
+            let photoPath = folder.appendingPathComponent("IMG_20240501_100000.ARW")
+            let xmpPath = folder.appendingPathComponent("IMG_20240501_100000.xmp")
+            try write(photoPath.lastPathComponent, in: folder)
+            try write(xmpPath.lastPathComponent, in: folder)
+            let (model, _, suite) = makeModel(moveXMPCompanions: true)
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan?.xmpCount == 1 }
+            let groupDirectory = try #require(model.plan?.groups.first?.directoryURL)
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+
+            let result = try #require(model.result)
+            let companion = try #require(result.moved.first?.companions.first)
+            #expect(result.xmpCount == 1)
+            #expect(!FileManager.default.fileExists(atPath: photoPath.path))
+            #expect(!FileManager.default.fileExists(atPath: xmpPath.path))
+            #expect(FileManager.default.fileExists(atPath: companion.destination.path))
+
+            model.undoLastSort()
+            try await waitUntil {
+                !model.isUndoing
+                    && model.result == nil
+                    && !model.isScanning
+                    && model.plan != nil
+                    && model.undoCompletionMessage != nil
+            }
+
+            #expect(FileManager.default.fileExists(atPath: photoPath.path))
+            #expect(FileManager.default.fileExists(atPath: xmpPath.path))
+            #expect(!FileManager.default.fileExists(atPath: groupDirectory.path))
+            #expect(model.undoCompletionMessage?.contains("XMP") == true)
             #expect(model.errorMessage == nil)
         }
     }

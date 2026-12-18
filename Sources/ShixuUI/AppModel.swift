@@ -46,6 +46,7 @@ public final class AppModel: ObservableObject {
     @Published public var undoCompletionMessage: String?
     @Published public private(set) var choice: IntervalChoice
     @Published public private(set) var customMinutes: Int
+    @Published public private(set) var moveXMPCompanions: Bool
     @Published public var expandedGroupIDs: Set<Date> = []
     @Published public var isDropTargeted = false
 
@@ -56,12 +57,14 @@ public final class AppModel: ObservableObject {
 
     private static let choiceKey = "shixu.intervalChoice"
     private static let customMinutesKey = "shixu.customMinutes"
+    private static let moveXMPCompanionsKey = "shixu.moveXMPCompanions"
 
     public init(
         defaults: UserDefaults = .standard,
         timeZone: TimeZone = .current,
         choice: IntervalChoice? = nil,
-        customMinutes: Int? = nil
+        customMinutes: Int? = nil,
+        moveXMPCompanions: Bool? = nil
     ) {
         self.defaults = defaults
         self.timeZone = timeZone
@@ -79,6 +82,8 @@ public final class AppModel: ObservableObject {
             max(candidateMinutes, GroupingSchedule.allowedMinutes.lowerBound),
             GroupingSchedule.allowedMinutes.upperBound
         )
+        self.moveXMPCompanions = moveXMPCompanions
+            ?? defaults.bool(forKey: Self.moveXMPCompanionsKey)
     }
 
     public var intervalMinutes: Int {
@@ -138,7 +143,12 @@ public final class AppModel: ObservableObject {
         expandedGroupIDs = []
         errorMessage = nil
         undoCompletionMessage = nil
-        startScan(folder: normalized, intervalMinutes: intervalMinutes, debounce: false)
+        startScan(
+            folder: normalized,
+            intervalMinutes: intervalMinutes,
+            includeXMPCompanions: moveXMPCompanions,
+            debounce: false
+        )
     }
 
     private func isPlainDirectory(_ url: URL) -> Bool {
@@ -212,6 +222,13 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public func setMoveXMPCompanions(_ enabled: Bool) {
+        guard enabled != moveXMPCompanions, !isBusy else { return }
+        moveXMPCompanions = enabled
+        defaults.set(enabled, forKey: Self.moveXMPCompanionsKey)
+        rescan(debounce: false)
+    }
+
     // MARK: - Scanning and sorting
 
     public func rescan(debounce: Bool = false) {
@@ -221,6 +238,7 @@ public final class AppModel: ObservableObject {
         startScan(
             folder: folderURL,
             intervalMinutes: intervalMinutes,
+            includeXMPCompanions: moveXMPCompanions,
             debounce: debounce
         )
     }
@@ -237,6 +255,7 @@ public final class AppModel: ObservableObject {
     private func startScan(
         folder: URL,
         intervalMinutes: Int,
+        includeXMPCompanions: Bool,
         debounce: Bool
     ) {
         let generation = scanGeneration
@@ -258,7 +277,8 @@ public final class AppModel: ObservableObject {
                     try Planner.makePlan(
                         folderURL: folder,
                         intervalMinutes: intervalMinutes,
-                        timeZone: zone
+                        timeZone: zone,
+                        moveXMPCompanions: includeXMPCompanions
                     )
                 }.value
                 guard let self, !Task.isCancelled, self.scanGeneration == generation else {
@@ -368,6 +388,8 @@ public final class AppModel: ObservableObject {
         let folderText = removed > 0
             ? "，并移除了 \(removed) 个本次新建的空文件夹"
             : ""
-        return "已撤回刚才的整理：\(result.restoredCount) 个文件已回到原来的位置\(folderText)。"
+        let xmpCount = result.restoredXMPCount
+        let xmpText = xmpCount > 0 ? "，\(xmpCount) 个 XMP 附属文件也已放回" : ""
+        return "已撤回刚才的整理：\(result.restoredCount) 个文件已回到原来的位置\(xmpText)\(folderText)。"
     }
 }

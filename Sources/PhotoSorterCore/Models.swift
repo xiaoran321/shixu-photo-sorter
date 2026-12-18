@@ -28,6 +28,8 @@ public enum UnclassifiedReason: String, Equatable, Sendable {
     case symbolicLink
     case unreadable
     case notRegularFile
+    case orphanXMP
+    case ambiguousXMP
 
     public var message: String {
         switch self {
@@ -39,6 +41,10 @@ public enum UnclassifiedReason: String, Equatable, Sendable {
             return "无法读取文件信息"
         case .notRegularFile:
             return "不是普通文件"
+        case .orphanXMP:
+            return "没有找到同名的原片，XMP 留在原处"
+        case .ambiguousXMP:
+            return "找到多个同名原片，无法确定 XMP 属于哪一张"
         }
     }
 }
@@ -65,6 +71,41 @@ public struct UnclassifiedFile: Equatable, Hashable, Sendable, Identifiable {
     public var displayPath: String { relativePath ?? filename }
 }
 
+public enum CompanionFileKind: String, Equatable, Hashable, Sendable {
+    case xmp
+
+    public var displayName: String {
+        switch self {
+        case .xmp: return "XMP 附属文件"
+        }
+    }
+}
+
+/// A metadata sidecar that travels with a photo. XMP sidecars are never
+/// treated as photographs in their own right.
+public struct CompanionMove: Equatable, Hashable, Sendable, Identifiable {
+    public var id: URL { source }
+    public let source: URL
+    public let destination: URL
+    public let kind: CompanionFileKind
+    public let wasRenamed: Bool
+
+    public init(
+        source: URL,
+        destination: URL,
+        kind: CompanionFileKind,
+        wasRenamed: Bool
+    ) {
+        self.source = source
+        self.destination = destination
+        self.kind = kind
+        self.wasRenamed = wasRenamed
+    }
+
+    public var sourceFilename: String { source.lastPathComponent }
+    public var destinationFilename: String { destination.lastPathComponent }
+}
+
 public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
     public var id: URL { source }
     public let source: URL
@@ -74,6 +115,7 @@ public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
     public let wasRenamed: Bool
     public let timeSource: TimeSource
     public let sourceRelativePath: String?
+    public let companions: [CompanionMove]
 
     public init(
         source: URL,
@@ -82,7 +124,8 @@ public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
         matchedText: String,
         wasRenamed: Bool,
         timeSource: TimeSource = .filename,
-        sourceRelativePath: String? = nil
+        sourceRelativePath: String? = nil,
+        companions: [CompanionMove] = []
     ) {
         self.source = source
         self.destination = destination
@@ -91,6 +134,7 @@ public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
         self.wasRenamed = wasRenamed
         self.timeSource = timeSource
         self.sourceRelativePath = sourceRelativePath
+        self.companions = companions
     }
 
     public var filename: String { source.lastPathComponent }
@@ -166,6 +210,14 @@ public struct SortPlan: Equatable, Sendable {
     }
     public var isEmpty: Bool { movableCount == 0 }
 
+    public var xmpCount: Int {
+        groups.reduce(0) { partial, group in
+            partial + group.moves.reduce(0) { count, move in
+                count + move.companions.filter { $0.kind == .xmp }.count
+            }
+        }
+    }
+
     /// True when any date folder is nested under a month or year folder.
     public var usesMonthOrYearFolders: Bool {
         groups.contains { $0.relativeDirectoryPath != $0.directoryName }
@@ -178,17 +230,20 @@ public struct MoveRecord: Equatable, Hashable, Sendable, Identifiable {
     public let destination: URL
     public let wasRenamed: Bool
     public let timeSource: TimeSource
+    public let companions: [CompanionMove]
 
     public init(
         source: URL,
         destination: URL,
         wasRenamed: Bool,
-        timeSource: TimeSource = .filename
+        timeSource: TimeSource = .filename,
+        companions: [CompanionMove] = []
     ) {
         self.source = source
         self.destination = destination
         self.wasRenamed = wasRenamed
         self.timeSource = timeSource
+        self.companions = companions
     }
 
     public var destinationFilename: String { destination.lastPathComponent }
@@ -218,6 +273,11 @@ public struct MoveResult: Equatable, Sendable {
     public var movedCount: Int { moved.count }
     public var renamedCount: Int { moved.filter(\.wasRenamed).count }
     public var exifCount: Int { moved.filter { $0.timeSource.isEXIF }.count }
+    public var xmpCount: Int {
+        moved.reduce(0) { partial, record in
+            partial + record.companions.filter { $0.kind == .xmp }.count
+        }
+    }
 }
 
 public struct UndoResult: Equatable, Sendable {
@@ -236,6 +296,11 @@ public struct UndoResult: Equatable, Sendable {
     }
 
     public var restoredCount: Int { restored.count }
+    public var restoredXMPCount: Int {
+        restored.reduce(0) { partial, record in
+            partial + record.companions.filter { $0.kind == .xmp }.count
+        }
+    }
 }
 
 public enum PlannerError: Error, LocalizedError, Equatable, Sendable {
