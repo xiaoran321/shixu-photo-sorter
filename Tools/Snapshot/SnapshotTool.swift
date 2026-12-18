@@ -12,7 +12,7 @@ struct SnapshotTool {
     static func main() async throws {
         let arguments = CommandLine.arguments
         guard arguments.count >= 3 else {
-            fputs("Usage: SnapshotTool <welcome|ready|complete> <fixture-folder> [output.png]\n", stderr)
+            fputs("Usage: SnapshotTool <welcome|ready|hierarchy|complete> <fixture-folder> [output.png]\n", stderr)
             exit(2)
         }
 
@@ -37,6 +37,11 @@ struct SnapshotTool {
             choice: .oneHour,
             customMinutes: 30
         )
+        if mode == "hierarchy" {
+            // The fixture has 16 dates spread across seven months, so a daily
+            // interval produces year/month/date folders.
+            model.setChoice(.oneDay)
+        }
         if mode != "welcome" {
             model.selectFolder(fixture)
             try await waitUntil { !model.isScanning && (model.plan != nil || model.errorMessage != nil) }

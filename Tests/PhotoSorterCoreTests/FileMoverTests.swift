@@ -315,4 +315,45 @@ import Testing
             #expect(!FileManager.default.fileExists(atPath: plan.groups[1].directoryURL.path))
         }
     }
+
+    @Test func executeAndUndoYearMonthDateHierarchy() throws {
+        try withTemporaryDirectory { directory in
+            let dayKeys = [
+                "20240101", "20240102", "20240103",
+                "20240201", "20240202",
+                "20240301", "20240302", "20240303",
+                "20240401",
+                "20240501", "20240502",
+                "20240601", "20240602",
+                "20240701", "20240702", "20240703"
+            ]
+            try writeDailyFixtures(dayKeys, in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            #expect(plan.groups.count == 16)
+
+            let result = try FileMover.execute(plan)
+
+            #expect(result.movedCount == 16)
+            // One year + seven months + sixteen date folders.
+            #expect(result.createdDirectoryURLs.count == 24)
+            let firstDestination = try #require(result.moved.first?.destination)
+            #expect(firstDestination.path.contains(
+                "/2024/一月/2024-01-01 00.00 - 2024-01-02 00.00/IMG_20240101_120000.JPG"
+            ))
+            let yearFolder = directory.appendingPathComponent("2024", isDirectory: true)
+            #expect(FileManager.default.fileExists(atPath: yearFolder.path))
+
+            let undoResult = try FileMover.undo(result)
+
+            #expect(undoResult.restoredCount == 16)
+            #expect(undoResult.removedDirectoryURLs.count == 24)
+            #expect(!FileManager.default.fileExists(atPath: yearFolder.path))
+            let remaining = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+            #expect(remaining == dayKeys.map { "IMG_\($0)_120000.JPG" }.sorted())
+        }
+    }
 }

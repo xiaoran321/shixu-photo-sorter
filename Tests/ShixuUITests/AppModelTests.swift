@@ -299,6 +299,53 @@ struct AppModelTests {
         }
     }
 
+    @Test func yearMonthHierarchyThroughTheModelCanBeUndone() async throws {
+        try await withTemporaryFolder { folder in
+            let dayKeys = [
+                "20240101", "20240102", "20240103",
+                "20240201", "20240202",
+                "20240301", "20240302", "20240303",
+                "20240401",
+                "20240501", "20240502",
+                "20240601", "20240602",
+                "20240701", "20240702", "20240703"
+            ]
+            for day in dayKeys {
+                try write("IMG_\(day)_120000.JPG", in: folder)
+            }
+            let (model, _, suite) = makeModel(choice: .oneDay)
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+
+            let plan = try #require(model.plan)
+            #expect(plan.groups.count == 16)
+            #expect(plan.usesMonthOrYearFolders)
+            #expect(plan.groups.first?.relativeDirectoryPath
+                == "2024/一月/2024-01-01 00.00 - 2024-01-02 00.00")
+
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+            #expect(model.result?.createdDirectoryURLs.count == 24)
+            let yearFolder = folder.appendingPathComponent("2024", isDirectory: true)
+            #expect(FileManager.default.fileExists(atPath: yearFolder.path))
+
+            model.undoLastSort()
+            try await waitUntil {
+                !model.isUndoing
+                    && model.result == nil
+                    && !model.isScanning
+                    && model.plan != nil
+                    && model.undoCompletionMessage != nil
+            }
+
+            #expect(!FileManager.default.fileExists(atPath: yearFolder.path))
+            #expect(model.plan?.movableCount == 16)
+            #expect(model.errorMessage == nil)
+        }
+    }
+
     @Test func packageBundleIsNotAcceptedAsAFolder() async throws {
         try await withTemporaryFolder { folder in
             let package = folder.appendingPathComponent("Demo.app", isDirectory: true)

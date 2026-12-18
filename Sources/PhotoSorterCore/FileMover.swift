@@ -42,24 +42,33 @@ public enum FileMover {
 
         do {
             for group in plan.groups {
-                let directoryURL = group.directoryURL
-                if fileManager.fileExists(atPath: directoryURL.path) {
-                    let values = try? directoryURL.resourceValues(
-                        forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
-                    )
-                    guard values?.isDirectory == true,
-                          values?.isSymbolicLink != true else {
-                        throw SortMoveError(
-                            failedItem: directoryURL,
-                            reason: "目标位置已存在同名项目，或目标文件夹是符号链接；为避免覆盖或写入其他位置，操作已停止。"
+                // A target may now be nested as year/month/date. Create the
+                // whole chain in order and remember every directory this
+                // execution created so rollback and undo can remove them only
+                // when they are empty.
+                let chain = try destinationDirectoryChain(
+                    directoryURL: group.directoryURL,
+                    root: plan.rootURL
+                )
+                for directoryURL in chain {
+                    if fileManager.fileExists(atPath: directoryURL.path) {
+                        let values = try? directoryURL.resourceValues(
+                            forKeys: [.isDirectoryKey, .isSymbolicLinkKey]
                         )
+                        guard values?.isDirectory == true,
+                              values?.isSymbolicLink != true else {
+                            throw SortMoveError(
+                                failedItem: directoryURL,
+                                reason: "目标位置已存在同名项目，或目标文件夹是符号链接；为避免覆盖或写入其他位置，操作已停止。"
+                            )
+                        }
+                    } else {
+                        try fileManager.createDirectory(
+                            at: directoryURL,
+                            withIntermediateDirectories: false
+                        )
+                        createdDirectories.append(directoryURL)
                     }
-                } else {
-                    try fileManager.createDirectory(
-                        at: directoryURL,
-                        withIntermediateDirectories: false
-                    )
-                    createdDirectories.append(directoryURL)
                 }
 
                 for move in group.moves {
@@ -132,6 +141,33 @@ public enum FileMover {
             moved: records,
             createdDirectoryURLs: createdDirectories
         )
+    }
+
+    /// Returns the directory chain from just below `root` down to the final
+    /// date folder. For a flat plan this contains one URL; for a month layout
+    /// it contains month and date folders; for a year layout it contains year,
+    /// month and date folders.
+    private static func destinationDirectoryChain(
+        directoryURL: URL,
+        root: URL
+    ) throws -> [URL] {
+        let rootComponents = root.standardizedFileURL.pathComponents
+        let destinationComponents = directoryURL.standardizedFileURL.pathComponents
+        guard destinationComponents.starts(with: rootComponents),
+              destinationComponents.count > rootComponents.count else {
+            throw SortMoveError(
+                failedItem: directoryURL,
+                reason: "目标文件夹不在所选根目录下，操作已停止。"
+            )
+        }
+
+        var current = root.standardizedFileURL
+        var chain: [URL] = []
+        for component in destinationComponents.dropFirst(rootComponents.count) {
+            current.appendPathComponent(component, isDirectory: true)
+            chain.append(current)
+        }
+        return chain
     }
 
     /// Reverses a completed move: every file goes back to its exact original

@@ -198,7 +198,10 @@ struct CompletionView: View {
     }
 
     private var folders: [CompletedFolder] {
-        let grouped = Dictionary(grouping: result.moved, by: \.directoryName)
+        let grouped = Dictionary(
+            grouping: result.moved,
+            by: { relativeDirectoryPath(for: $0) }
+        )
         return grouped.map { name, records in
             CompletedFolder(
                 name: name,
@@ -210,5 +213,20 @@ struct CompletionView: View {
         .sorted { lhs, rhs in
             lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }
+    }
+
+    /// The destination folder's path relative to the selected root, including
+    /// optional `年/月/` components.
+    private func relativeDirectoryPath(for record: MoveRecord) -> String {
+        let rootPath = result.rootURL.standardizedFileURL.path
+        let folderPath = record.destination
+            .deletingLastPathComponent()
+            .standardizedFileURL
+            .path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        if folderPath.hasPrefix(prefix) {
+            return String(folderPath.dropFirst(prefix.count))
+        }
+        return record.directoryName
     }
 }

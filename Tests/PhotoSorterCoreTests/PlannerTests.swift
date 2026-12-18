@@ -3,6 +3,33 @@ import ImageIO
 import Testing
 @testable import PhotoSorterCore
 
+private let datesInJanuary16 = (1...16).map { String(format: "202401%02d", $0) }
+
+private let datesAcrossSixMonths16 = [
+    "20240101", "20240102", "20240103",
+    "20240201", "20240202", "20240203",
+    "20240301", "20240302", "20240303",
+    "20240401", "20240402", "20240403",
+    "20240501", "20240502", "20240601", "20240602"
+]
+
+private let datesAcrossSevenMonths16 = [
+    "20240101", "20240102", "20240103",
+    "20240201", "20240202",
+    "20240301", "20240302", "20240303",
+    "20240401",
+    "20240501", "20240502",
+    "20240601", "20240602",
+    "20240701", "20240702", "20240703"
+]
+
+private let datesAcrossTwoYears16 = [
+    "20241220", "20241221", "20241222", "20241223",
+    "20241224", "20241225", "20241226", "20241227",
+    "20250101", "20250102", "20250103", "20250104",
+    "20250105", "20250106", "20250107", "20250108"
+]
+
 @Suite struct PlannerTests {
     private let standardNames = [
         "IMG_20240501_105959.ARW",
@@ -393,6 +420,207 @@ import Testing
                 "IMG_20230229_100000.ARW"
             ])
             #expect(plan.unclassified.allSatisfy { $0.reason == .noValidDate })
+        }
+    }
+
+    @Test func sixteenDateFoldersWithinOneYearAndSixMonthsUseMonthFoldersOnly() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesAcrossSixMonths16, in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(plan.groups.count == 16)
+            #expect(plan.usesMonthOrYearFolders)
+            #expect(plan.groups.allSatisfy {
+                $0.relativeDirectoryPath.split(separator: "/").count == 2
+            })
+            #expect(plan.groups.first?.relativeDirectoryPath
+                == "一月/2024-01-01 00.00 - 2024-01-02 00.00")
+            #expect(plan.groups.last?.relativeDirectoryPath
+                == "六月/2024-06-02 00.00 - 2024-06-03 00.00")
+            #expect(plan.groups.allSatisfy {
+                $0.directoryURL.deletingLastPathComponent().lastPathComponent
+                    == String($0.relativeDirectoryPath.split(separator: "/")[0])
+            })
+            #expect(plan.groups.allSatisfy {
+                !$0.relativeDirectoryPath.hasPrefix("2024/")
+            })
+        }
+    }
+
+    @Test func sixteenDateFoldersAcrossSevenMonthsAddYearFolders() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesAcrossSevenMonths16, in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(plan.groups.count == 16)
+            #expect(plan.usesMonthOrYearFolders)
+            #expect(plan.groups.allSatisfy {
+                $0.relativeDirectoryPath.split(separator: "/").count == 3
+            })
+            #expect(plan.groups.first?.relativeDirectoryPath
+                == "2024/一月/2024-01-01 00.00 - 2024-01-02 00.00")
+            #expect(plan.groups.last?.relativeDirectoryPath
+                == "2024/七月/2024-07-03 00.00 - 2024-07-04 00.00")
+            #expect(plan.groups.allSatisfy {
+                $0.relativeDirectoryPath.hasPrefix("2024/")
+            })
+        }
+    }
+
+    @Test func fifteenDateFoldersStayFlatEvenAcrossSevenMonths() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(Array(datesAcrossSevenMonths16.dropLast()), in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(plan.groups.count == 15)
+            #expect(!plan.usesMonthOrYearFolders)
+            #expect(plan.groups.allSatisfy {
+                $0.relativeDirectoryPath == $0.directoryName
+            })
+            #expect(plan.groups.allSatisfy {
+                $0.directoryURL.deletingLastPathComponent() == directory.standardizedFileURL
+            })
+        }
+    }
+
+    @Test func sixteenDateFoldersAcrossTwoYearsAddYearFoldersEvenWithTwoMonthNames() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesAcrossTwoYears16, in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(plan.groups.count == 16)
+            #expect(plan.usesMonthOrYearFolders)
+            #expect(plan.groups.first?.relativeDirectoryPath
+                == "2024/十二月/2024-12-20 00.00 - 2024-12-21 00.00")
+            #expect(plan.groups.last?.relativeDirectoryPath
+                == "2025/一月/2025-01-08 00.00 - 2025-01-09 00.00")
+        }
+    }
+
+    @Test func fifteenDateFoldersAcrossTwoYearsStayFlat() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(Array(datesAcrossTwoYears16.dropLast()), in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+
+            #expect(plan.groups.count == 15)
+            #expect(!plan.usesMonthOrYearFolders)
+            #expect(plan.groups.allSatisfy {
+                $0.relativeDirectoryPath == $0.directoryName
+            })
+        }
+    }
+
+    @Test func generatedMonthHierarchyIsSkippedOnRescan() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesInJanuary16, in: directory)
+            let firstPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            #expect(firstPlan.groups.count == 16)
+            _ = try FileMover.execute(firstPlan)
+            #expect(FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("一月").path
+            ))
+
+            let secondPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            #expect(secondPlan.groups.isEmpty)
+            #expect(secondPlan.unclassified.isEmpty)
+            #expect(secondPlan.scannedFileCount == 0)
+        }
+    }
+
+    @Test func generatedYearHierarchyIsSkippedOnRescan() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesAcrossSevenMonths16, in: directory)
+            let firstPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            _ = try FileMover.execute(firstPlan)
+            #expect(FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("2024/一月").path
+            ))
+
+            let secondPlan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            #expect(secondPlan.groups.isEmpty)
+            #expect(secondPlan.unclassified.isEmpty)
+            #expect(secondPlan.scannedFileCount == 0)
+        }
+    }
+
+    @Test func ordinaryFoldersNamedLikeAYearOrMonthAreStillScanned() throws {
+        try withTemporaryDirectory { directory in
+            let yearFolder = directory.appendingPathComponent("2024", isDirectory: true)
+            let monthFolder = directory.appendingPathComponent("一月", isDirectory: true)
+            for folder in [yearFolder, monthFolder] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            try writeFixture("IMG_20240501_120000.JPG", in: yearFolder)
+            try writeFixture("IMG_20240502_120000.JPG", in: monthFolder)
+
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 1440,
+                timeZone: shanghai
+            )
+            #expect(plan.movableCount == 2)
+            #expect(plan.unclassified.isEmpty)
+            #expect(plan.groups.count == 2)
+        }
+    }
+
+    @Test func regularFileBlockingAMonthFolderIsReportedDuringPlanning() throws {
+        try withTemporaryDirectory { directory in
+            try writeDailyFixtures(datesInJanuary16, in: directory)
+            let blocked = try writeFixture("一月", content: "not a folder", in: directory)
+
+            do {
+                _ = try Planner.makePlan(
+                    folderURL: directory,
+                    intervalMinutes: 1440,
+                    timeZone: shanghai
+                )
+                Issue.record("Expected a blocked month-folder path")
+            } catch let error as PlannerError {
+                guard case .destinationBlocked(let url) = error else {
+                    Issue.record("Unexpected error: \(error)")
+                    return
+                }
+                #expect(url.lastPathComponent == blocked.lastPathComponent)
+            } catch {
+                Issue.record("Unexpected error type: \(error)")
+            }
         }
     }
 }

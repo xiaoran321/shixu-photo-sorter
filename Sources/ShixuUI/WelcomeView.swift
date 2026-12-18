@@ -13,7 +13,7 @@ struct WelcomeView: View {
             Text("把文件夹拖到这里")
                 .font(.system(size: 30, weight: .bold, design: .rounded))
 
-            Text("递归扫描所有子目录；优先用文件名时间，找不到时再读图片 EXIF。")
+            Text("递归扫描所有子目录；优先用文件名时间，找不到时再读图片 EXIF。日期文件夹超过 15 个时自动按月/年分层。")
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

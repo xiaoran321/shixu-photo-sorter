@@ -36,8 +36,11 @@ struct ReadyView: View {
 
     private var confirmationMessage: String {
         let current = model.plan ?? plan
+        let hierarchyNote = current.usesMonthOrYearFolders
+            ? "本次日期文件夹超过 15 个，已按月份或年份分层。"
+            : ""
         return """
-        将把 \(current.movableCount) 个文件移动到 \(current.groups.count) 个时间文件夹中。这是移动，不是复制；来自根目录和各个子目录的文件都会出现在对应的时间文件夹内。
+        将把 \(current.movableCount) 个文件移动到 \(current.groups.count) 个时间文件夹中。\(hierarchyNote)这是移动，不是复制；来自根目录和各个子目录的文件都会出现在对应的时间文件夹内。
 
         不会覆盖已有文件；重名文件会自动加序号。无法识别的文件留在原处。整理完成后可在完成页撤回这一次整理，但撤回只对当前完成页有效，请确认预览后再继续。
         """
@@ -278,9 +281,11 @@ private struct PreviewCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("整理预览")
                     .font(.system(size: 14, weight: .semibold))
-                Text("\(plan.groups.count) 个时间文件夹 · \(plan.movableCount) 个文件 · 已扫描子目录")
+                Text(previewSubtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
 
             Spacer()
@@ -309,6 +314,11 @@ private struct PreviewCard: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
+    }
+
+    private var previewSubtitle: String {
+        let hierarchy = plan.usesMonthOrYearFolders ? " · 已按月份/年份分层" : ""
+        return "\(plan.groups.count) 个时间文件夹 · \(plan.movableCount) 个文件 · 已扫描子目录\(hierarchy)"
     }
 
     @ViewBuilder
@@ -396,10 +406,10 @@ private struct GroupRow: View {
                     .frame(width: 34, height: 34)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(group.directoryName)
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        Text(group.relativeDirectoryPath)
+                            .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.72)
                         HStack(spacing: 5) {
                             Text("\(group.moves.count) 个文件")
                             if exifCount > 0 {
@@ -427,7 +437,7 @@ private struct GroupRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainPressButtonStyle())
-            .accessibilityLabel("\(group.directoryName)，\(group.moves.count) 个文件")
+            .accessibilityLabel("\(group.relativeDirectoryPath)，\(group.moves.count) 个文件")
             .accessibilityHint(isExpanded ? "收起这个文件夹的文件列表" : "展开查看这个文件夹的文件列表")
 
             if isExpanded {

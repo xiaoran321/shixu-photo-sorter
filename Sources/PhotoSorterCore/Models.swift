@@ -106,6 +106,7 @@ public struct SortGroup: Equatable, Hashable, Sendable, Identifiable {
     public let end: Date
     public let directoryName: String
     public let directoryURL: URL
+    public let relativeDirectoryPath: String
     public let moves: [PlannedMove]
 
     public init(
@@ -113,12 +114,14 @@ public struct SortGroup: Equatable, Hashable, Sendable, Identifiable {
         end: Date,
         directoryName: String,
         directoryURL: URL,
-        moves: [PlannedMove]
+        moves: [PlannedMove],
+        relativeDirectoryPath: String? = nil
     ) {
         self.start = start
         self.end = end
         self.directoryName = directoryName
         self.directoryURL = directoryURL
+        self.relativeDirectoryPath = relativeDirectoryPath ?? directoryName
         self.moves = moves
     }
 }
@@ -162,6 +165,11 @@ public struct SortPlan: Equatable, Sendable {
         }
     }
     public var isEmpty: Bool { movableCount == 0 }
+
+    /// True when any date folder is nested under a month or year folder.
+    public var usesMonthOrYearFolders: Bool {
+        groups.contains { $0.relativeDirectoryPath != $0.directoryName }
+    }
 }
 
 public struct MoveRecord: Equatable, Hashable, Sendable, Identifiable {
