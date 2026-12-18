@@ -1,0 +1,196 @@
+import Foundation
+import PhotoSorterCore
+import ShixuUI
+import Testing
+import UniformTypeIdentifiers
+
+@Suite @MainActor
+struct AppModelTests {
+    private let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+
+    private func makeModel(
+        choice: IntervalChoice = .oneHour,
+        customMinutes: Int = 30
+    ) -> (AppModel, UserDefaults, String) {
+        let suite = "app.shixu.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let model = AppModel(
+            defaults: defaults,
+            timeZone: shanghai,
+            choice: choice,
+            customMinutes: customMinutes
+        )
+        return (model, defaults, suite)
+    }
+
+    private func withTemporaryFolder(_ body: (URL) async throws -> Void) async throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ShixuModelTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        do {
+            try await body(url)
+            try? FileManager.default.removeItem(at: url)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
+    private func write(_ name: String, in directory: URL) throws {
+        try Data("fixture".utf8).write(to: directory.appendingPathComponent(name))
+    }
+
+    private func waitUntil(
+        timeoutSeconds: Double = 6,
+        _ condition: @MainActor () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while !condition() {
+            if Date() > deadline {
+                Issue.record("Timed out waiting for AppModel state")
+                return
+            }
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+    }
+
+    @Test func droppingOneFolderShowsAPreview() async throws {
+        try await withTemporaryFolder { folder in
+            try write("IMG_20240501_100500.ARW", in: folder)
+            try write("IMG_20240501_110500.ARW", in: folder)
+            try write("notes.txt", in: folder)
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            let provider = NSItemProvider(object: folder as NSURL)
+            #expect(provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier))
+            #expect(model.acceptDrop(providers: [provider]))
+
+            try await waitUntil {
+                !model.isScanning && (model.plan != nil || model.errorMessage != nil)
+            }
+
+            #expect(model.errorMessage == nil)
+            #expect(model.folderURL == folder.standardizedFileURL)
+            let plan = try #require(model.plan)
+            #expect(plan.movableCount == 2)
+            #expect(plan.groups.count == 2)
+            #expect(plan.unclassifiedCount == 1)
+            #expect(model.expandedGroupIDs.count == 2)
+        }
+    }
+
+    @Test func droppingMultipleItemsIsRejectedWithoutChangingTheFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+            let providers = [
+                NSItemProvider(object: folder as NSURL),
+                NSItemProvider(object: folder as NSURL)
+            ]
+
+            #expect(!model.acceptDrop(providers: providers))
+            #expect(model.errorMessage?.contains("一次只能拖入一个文件夹") == true)
+            #expect(model.folderURL == nil)
+            #expect(model.plan == nil)
+        }
+    }
+
+    @Test func droppingARegularFileIsRejected() async throws {
+        try await withTemporaryFolder { folder in
+            let file = folder.appendingPathComponent("IMG_20240501_100500.ARW")
+            try Data("fixture".utf8).write(to: file)
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            #expect(model.acceptDrop(providers: [NSItemProvider(object: file as NSURL)]))
+            try await waitUntil { model.errorMessage != nil }
+
+            #expect(model.errorMessage?.contains("普通的文件夹") == true)
+            #expect(model.folderURL == nil)
+            #expect(model.plan == nil)
+        }
+    }
+
+    @Test func changingChoiceAndCustomMinutesRebuildsThePreview() async throws {
+        try await withTemporaryFolder { folder in
+            try write("IMG_20240501_101000.ARW", in: folder)
+            try write("IMG_20240501_124000.ARW", in: folder)
+            let (model, defaults, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+            #expect(model.plan?.groups.count == 2)
+
+            model.setChoice(.custom)
+            model.setCustomMinutes(150)
+            try await waitUntil {
+                !model.isScanning && model.plan?.intervalMinutes == 150
+            }
+
+            #expect(model.choice == .custom)
+            #expect(model.customMinutes == 150)
+            #expect(model.intervalMinutes == 150)
+            #expect(model.intervalSummary == "每 150 分钟")
+            #expect(model.plan?.groups.map(\.directoryName) == [
+                "2024-05-01 10.00 - 2024-05-01 12.30",
+                "2024-05-01 12.30 - 2024-05-01 15.00"
+            ])
+            #expect(defaults.string(forKey: "shixu.intervalChoice") == "custom")
+            #expect(defaults.integer(forKey: "shixu.customMinutes") == 150)
+
+            model.setCustomMinutes(0)
+            #expect(model.customMinutes == 1)
+            model.setCustomMinutes(5000)
+            #expect(model.customMinutes == 1440)
+        }
+    }
+
+    @Test func sortingThroughTheModelProducesAResultAndMovesFiles() async throws {
+        try await withTemporaryFolder { folder in
+            try write("IMG_20240501_100500.ARW", in: folder)
+            try write("IMG_20240501_110500.ARW", in: folder)
+            try write("holiday.jpg", in: folder)
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(folder)
+            try await waitUntil { !model.isScanning && model.plan != nil }
+            model.startSorting()
+            try await waitUntil { !model.isSorting && model.result != nil }
+
+            let result = try #require(model.result)
+            #expect(result.movedCount == 2)
+            #expect(result.moved.map(\.directoryName) == [
+                "2024-05-01 10.00 - 2024-05-01 11.00",
+                "2024-05-01 11.00 - 2024-05-01 12.00"
+            ])
+            #expect(model.plan == nil)
+            #expect(model.errorMessage == nil)
+            #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("holiday.jpg").path))
+            #expect(!FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent("IMG_20240501_100500.ARW").path
+            ))
+            for record in result.moved {
+                #expect(FileManager.default.fileExists(atPath: record.destination.path))
+            }
+        }
+    }
+
+    @Test func packageBundleIsNotAcceptedAsAFolder() async throws {
+        try await withTemporaryFolder { folder in
+            let package = folder.appendingPathComponent("Demo.app", isDirectory: true)
+            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+            try write("IMG_20240501_100500.ARW", in: package)
+            let (model, _, suite) = makeModel()
+            defer { UserDefaults().removePersistentDomain(forName: suite) }
+
+            model.selectFolder(package)
+
+            #expect(model.folderURL == nil)
+            #expect(model.plan == nil)
+            #expect(model.errorMessage?.contains("普通") == true)
+        }
+    }
+}

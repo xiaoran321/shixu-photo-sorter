@@ -1,0 +1,169 @@
+import PhotoSorterCore
+import SwiftUI
+
+private struct CompletedFolder: Identifiable {
+    let name: String
+    let count: Int
+    let renamedCount: Int
+    var id: String { name }
+}
+
+struct CompletionView: View {
+    @ObservedObject var model: AppModel
+    let result: MoveResult
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let folder = model.folderURL {
+                FolderBanner(url: folder, onChange: nil)
+            }
+
+            VStack(spacing: 0) {
+                successHeader
+
+                Divider()
+
+                ShixuScrollView {
+                    Group {
+                        if folders.count > 80 {
+                            LazyVStack(spacing: 8) {
+                                folderRows
+                            }
+                        } else {
+                            VStack(spacing: 8) {
+                                folderRows
+                            }
+                        }
+                    }
+                    .padding(12)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                Divider()
+
+                actionBar
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .shixuCard(cornerRadius: 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var successHeader: some View {
+        VStack(spacing: 9) {
+            ZStack {
+                Circle()
+                    .fill(Color.green.opacity(0.12))
+                    .frame(width: 68, height: 68)
+                Circle()
+                    .strokeBorder(Color.green.opacity(0.24), lineWidth: 1.5)
+                    .frame(width: 54, height: 54)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(Color.green)
+            }
+
+            Text("整理完成")
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+
+            Text("已将 \(result.movedCount) 个文件归入 \(folders.count) 个时间文件夹")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            if result.renamedCount > 0 {
+                Text("其中 \(result.renamedCount) 个重名文件已自动加序号，未覆盖已有文件。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 22)
+        .padding(.bottom, 17)
+        .padding(.horizontal, 20)
+    }
+
+    private var actionBar: some View {
+        HStack(spacing: 11) {
+            Button {
+                model.chooseFolder()
+            } label: {
+                Label("整理其他文件夹…", systemImage: "folder")
+            }
+            .buttonStyle(SoftButtonStyle(minHeight: 38))
+
+            Spacer()
+
+            Button {
+                model.revealInFinder()
+            } label: {
+                Label("在访达中查看", systemImage: "arrow.up.right.square")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .help("在访达中打开刚刚整理的文件夹")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private var folderRows: some View {
+        ForEach(folders) { folder in
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.brandTeal.opacity(0.11))
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.brandTeal)
+                }
+                .frame(width: 34, height: 34)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(folder.name)
+                        .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                    if folder.renamedCount > 0 {
+                        Text("\(folder.count) 个文件 · \(folder.renamedCount) 个重名改名")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("\(folder.count) 个文件")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Color.green.opacity(0.82))
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.primary.opacity(0.035))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.055), lineWidth: 1)
+            )
+        }
+    }
+
+    private var folders: [CompletedFolder] {
+        let grouped = Dictionary(grouping: result.moved, by: \.directoryName)
+        return grouped.map { name, records in
+            CompletedFolder(
+                name: name,
+                count: records.count,
+                renamedCount: records.filter(\.wasRenamed).count
+            )
+        }
+        .sorted { lhs, rhs in
+            lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+    }
+}

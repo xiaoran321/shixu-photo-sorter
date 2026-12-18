@@ -1,0 +1,101 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+public struct ContentView: View {
+    @ObservedObject private var model: AppModel
+    @StateObject private var rulesState = ViewState(false)
+
+    public init(model: AppModel) {
+        self.model = model
+    }
+
+    public var body: some View {
+        ZStack {
+            AppBackground()
+
+            VStack(spacing: 16) {
+                HeaderView(onShowRules: { rulesState.value = true })
+                content
+            }
+            .padding(.horizontal, 26)
+            .padding(.top, 14)
+            .padding(.bottom, 22)
+
+            if model.isSorting {
+                SortingOverlay()
+                    .transition(.opacity)
+            }
+        }
+        .frame(minWidth: 900, minHeight: 690)
+        .onDrop(
+            of: [UTType.fileURL],
+            isTargeted: $model.isDropTargeted
+        ) { providers in
+            model.acceptDrop(providers: providers)
+        }
+        .overlay {
+            if model.isDropTargeted {
+                DropTargetOverlay()
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.16), value: model.isDropTargeted)
+        .animation(.easeInOut(duration: 0.16), value: model.isSorting)
+        .sheet(isPresented: $rulesState.value) {
+            RulesView()
+        }
+        .alert("操作未完成", isPresented: errorAlertBinding) {
+            Button("好") {
+                model.clearError()
+            }
+        } message: {
+            Text(model.errorMessage ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let folder = model.folderURL {
+            if let result = model.result {
+                CompletionView(model: model, result: result)
+            } else if let plan = model.plan {
+                ReadyView(model: model, plan: plan)
+            } else if model.isScanning {
+                VStack(spacing: 14) {
+                    FolderBanner(
+                        url: folder,
+                        onChange: { model.chooseFolder() }
+                    )
+                    LoadingView()
+                }
+            } else {
+                VStack(spacing: 14) {
+                    FolderBanner(
+                        url: folder,
+                        onChange: { model.chooseFolder() }
+                    )
+                    PreviewUnavailableView {
+                        model.reloadCurrentFolder()
+                    }
+                }
+            }
+        } else {
+            WelcomeView(
+                isTargeted: model.isDropTargeted,
+                onChoose: { model.chooseFolder() }
+            )
+        }
+    }
+
+    private var errorAlertBinding: Binding<Bool> {
+        Binding(
+            get: { model.errorMessage != nil },
+            set: { isPresented in
+                if !isPresented {
+                    model.clearError()
+                }
+            }
+        )
+    }
+}

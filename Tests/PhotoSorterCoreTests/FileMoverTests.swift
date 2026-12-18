@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+@testable import PhotoSorterCore
+
+@Suite struct FileMoverTests {
+    @Test func executeMovesFilesAndLeavesUnclassifiedFilesUntouched() throws {
+        try withTemporaryDirectory { directory in
+            let first = try writeFixture("IMG_20240501_100500.ARW", content: "first", in: directory)
+            let second = try writeFixture("IMG_20240501_110500.ARW", content: "second", in: directory)
+            let notes = try writeFixture("notes.txt", content: "notes", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            let result = try FileMover.execute(plan)
+
+            #expect(result.movedCount == 2)
+            #expect(result.renamedCount == 0)
+            #expect(result.createdDirectoryURLs.count == 2)
+            #expect(!FileManager.default.fileExists(atPath: first.path))
+            #expect(!FileManager.default.fileExists(atPath: second.path))
+            #expect(FileManager.default.fileExists(atPath: notes.path))
+            #expect(try String(contentsOf: plan.groups[0].moves[0].destination, encoding: .utf8) == "first")
+            #expect(try String(contentsOf: plan.groups[1].moves[0].destination, encoding: .utf8) == "second")
+            #expect(result.moved.map(\.directoryName) == [
+                "2024-05-01 10.00 - 2024-05-01 11.00",
+                "2024-05-01 11.00 - 2024-05-01 12.00"
+            ])
+        }
+    }
+
+    @Test func executePreservesExistingFileAndMovesWithSuffixedName() throws {
+        try withTemporaryDirectory { directory in
+            let sourceName = "IMG_20240501_100000.ARW"
+            try writeFixture(sourceName, content: "source", in: directory)
+            let groupName = "2024-05-01 10.00 - 2024-05-01 11.00"
+            let groupDirectory = directory.appendingPathComponent(groupName, isDirectory: true)
+            try FileManager.default.createDirectory(at: groupDirectory, withIntermediateDirectories: true)
+            let existing = try writeFixture(sourceName, content: "existing", in: groupDirectory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+
+            let result = try FileMover.execute(plan)
+
+            #expect(result.movedCount == 1)
+            #expect(result.renamedCount == 1)
+            #expect(result.createdDirectoryURLs.isEmpty)
+            #expect(try String(contentsOf: existing, encoding: .utf8) == "existing")
+            let moved = try #require(result.moved.first)
+            #expect(moved.destination.lastPathComponent == "IMG_20240501_100000 (2).ARW")
+            #expect(try String(contentsOf: moved.destination, encoding: .utf8) == "source")
+        }
+    }
+
+    @Test func midwayFailureRollsBackEarlierMoveAndKeepsBlocker() throws {
+        try withTemporaryDirectory { directory in
+            let first = try writeFixture("IMG_20240501_100500.ARW", content: "first", in: directory)
+            try writeFixture("IMG_20240501_100600.ARW", content: "second", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+            let group = try #require(plan.groups.first)
+            try FileManager.default.createDirectory(
+                at: group.directoryURL,
+                withIntermediateDirectories: true
+            )
+            let blocker = try writeFixture(
+                group.moves[1].destination.lastPathComponent,
+                content: "blocker",
+                in: group.directoryURL
+            )
+
+            do {
+                _ = try FileMover.execute(plan)
+                Issue.record("Expected a mid-way move failure")
+            } catch let error as SortMoveError {
+                #expect(error.rollbackFailures.isEmpty)
+            } catch {
+                Issue.record("Unexpected error type: \(error)")
+            }
+
+            #expect(FileManager.default.fileExists(atPath: first.path))
+            #expect(!FileManager.default.fileExists(atPath: group.moves[0].destination.path))
+            #expect(FileManager.default.fileExists(atPath: group.moves[1].source.path))
+            #expect(try String(contentsOf: blocker, encoding: .utf8) == "blocker")
+        }
+    }
+
+    @Test func midwayFailureRemovesNewlyCreatedEmptyFolder() throws {
+        try withTemporaryDirectory { directory in
+            let source = try writeFixture("IMG_20240501_100500.ARW", content: "first", in: directory)
+            try writeFixture("IMG_20240501_110500.ARW", content: "second", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+            #expect(plan.groups.count == 2)
+            // Make the second group's folder path impossible to create. The
+            // first group's newly created folder must be removed on rollback.
+            try writeFixture(plan.groups[1].directoryName, content: "blocker", in: directory)
+
+            #expect(throws: SortMoveError.self) {
+                _ = try FileMover.execute(plan)
+            }
+
+            #expect(FileManager.default.fileExists(atPath: source.path))
+            #expect(!FileManager.default.fileExists(atPath: plan.groups[0].directoryURL.path))
+            #expect(!FileManager.default.fileExists(atPath: plan.groups[0].moves[0].destination.path))
+            #expect(FileManager.default.fileExists(atPath: plan.groups[1].moves[0].source.path))
+        }
+    }
+
+    @Test func missingSourceIsDetectedBeforeAnyFolderIsCreated() throws {
+        try withTemporaryDirectory { directory in
+            let first = try writeFixture("IMG_20240501_100500.ARW", in: directory)
+            let second = try writeFixture("IMG_20240501_110500.ARW", in: directory)
+            let plan = try Planner.makePlan(
+                folderURL: directory,
+                intervalMinutes: 60,
+                timeZone: shanghai
+            )
+            try FileManager.default.removeItem(at: second)
+
+            #expect(throws: SortMoveError.self) {
+                _ = try FileMover.execute(plan)
+            }
+
+            #expect(FileManager.default.fileExists(atPath: first.path))
+            #expect(!FileManager.default.fileExists(atPath: plan.groups[0].directoryURL.path))
+            #expect(!FileManager.default.fileExists(atPath: plan.groups[1].directoryURL.path))
+        }
+    }
+}

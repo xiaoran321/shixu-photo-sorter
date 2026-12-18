@@ -1,0 +1,206 @@
+import Foundation
+
+public enum UnclassifiedReason: String, Equatable, Sendable {
+    case noValidDate
+    case symbolicLink
+    case unreadable
+    case notRegularFile
+
+    public var message: String {
+        switch self {
+        case .noValidDate:
+            return "文件名中未找到有效的日期和时间"
+        case .symbolicLink:
+            return "符号链接不会移动"
+        case .unreadable:
+            return "无法读取文件信息"
+        case .notRegularFile:
+            return "不是普通文件"
+        }
+    }
+}
+
+public struct UnclassifiedFile: Equatable, Hashable, Sendable, Identifiable {
+    public var id: URL { url }
+    public let url: URL
+    public let filename: String
+    public let reason: UnclassifiedReason
+
+    public init(url: URL, filename: String, reason: UnclassifiedReason) {
+        self.url = url
+        self.filename = filename
+        self.reason = reason
+    }
+}
+
+public struct PlannedMove: Equatable, Hashable, Sendable, Identifiable {
+    public var id: URL { source }
+    public let source: URL
+    public let destination: URL
+    public let capturedAt: Date
+    public let matchedText: String
+    public let wasRenamed: Bool
+
+    public init(
+        source: URL,
+        destination: URL,
+        capturedAt: Date,
+        matchedText: String,
+        wasRenamed: Bool
+    ) {
+        self.source = source
+        self.destination = destination
+        self.capturedAt = capturedAt
+        self.matchedText = matchedText
+        self.wasRenamed = wasRenamed
+    }
+
+    public var filename: String { source.lastPathComponent }
+    public var destinationFilename: String { destination.lastPathComponent }
+    public var directoryName: String {
+        destination.deletingLastPathComponent().lastPathComponent
+    }
+}
+
+public struct SortGroup: Equatable, Hashable, Sendable, Identifiable {
+    public var id: Date { start }
+    public let start: Date
+    public let end: Date
+    public let directoryName: String
+    public let directoryURL: URL
+    public let moves: [PlannedMove]
+
+    public init(
+        start: Date,
+        end: Date,
+        directoryName: String,
+        directoryURL: URL,
+        moves: [PlannedMove]
+    ) {
+        self.start = start
+        self.end = end
+        self.directoryName = directoryName
+        self.directoryURL = directoryURL
+        self.moves = moves
+    }
+}
+
+/// A read-only preview. Creating a plan never creates folders or moves files.
+public struct SortPlan: Equatable, Sendable {
+    public let rootURL: URL
+    public let intervalMinutes: Int
+    public let groups: [SortGroup]
+    public let unclassified: [UnclassifiedFile]
+    public let scannedFileCount: Int
+
+    public init(
+        rootURL: URL,
+        intervalMinutes: Int,
+        groups: [SortGroup],
+        unclassified: [UnclassifiedFile],
+        scannedFileCount: Int
+    ) {
+        self.rootURL = rootURL
+        self.intervalMinutes = intervalMinutes
+        self.groups = groups
+        self.unclassified = unclassified
+        self.scannedFileCount = scannedFileCount
+    }
+
+    public var movableCount: Int {
+        groups.reduce(0) { $0 + $1.moves.count }
+    }
+
+    public var renamedCount: Int {
+        groups.reduce(0) { partial, group in
+            partial + group.moves.filter(\.wasRenamed).count
+        }
+    }
+
+    public var unclassifiedCount: Int { unclassified.count }
+    public var isEmpty: Bool { movableCount == 0 }
+}
+
+public struct MoveRecord: Equatable, Hashable, Sendable, Identifiable {
+    public var id: URL { source }
+    public let source: URL
+    public let destination: URL
+    public let wasRenamed: Bool
+
+    public init(source: URL, destination: URL, wasRenamed: Bool) {
+        self.source = source
+        self.destination = destination
+        self.wasRenamed = wasRenamed
+    }
+
+    public var destinationFilename: String { destination.lastPathComponent }
+    public var directoryName: String {
+        destination.deletingLastPathComponent().lastPathComponent
+    }
+}
+
+public struct MoveResult: Equatable, Sendable {
+    public let rootURL: URL
+    public let intervalMinutes: Int
+    public let moved: [MoveRecord]
+    public let createdDirectoryURLs: [URL]
+
+    public init(
+        rootURL: URL,
+        intervalMinutes: Int,
+        moved: [MoveRecord],
+        createdDirectoryURLs: [URL]
+    ) {
+        self.rootURL = rootURL
+        self.intervalMinutes = intervalMinutes
+        self.moved = moved
+        self.createdDirectoryURLs = createdDirectoryURLs
+    }
+
+    public var movedCount: Int { moved.count }
+    public var renamedCount: Int { moved.filter(\.wasRenamed).count }
+}
+
+public enum PlannerError: Error, LocalizedError, Equatable, Sendable {
+    case notDirectory(URL)
+    case invalidInterval(Int)
+    case cannotReadDirectory(URL, String)
+    case destinationBlocked(URL)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notDirectory(let url):
+            return "“\(url.lastPathComponent)”不是一个文件夹，请重新选择。"
+        case .invalidInterval(let value):
+            return "分类间隔必须在 1 到 1440 分钟之间，当前为 \(value) 分钟。"
+        case .cannotReadDirectory(let url, let detail):
+            return "无法读取文件夹“\(url.lastPathComponent)”：\(detail)"
+        case .destinationBlocked(let url):
+            return "无法创建文件夹“\(url.lastPathComponent)”，因为根目录中已有同名的非文件夹项目。请先移走或重命名它。"
+        }
+    }
+}
+
+public struct SortMoveError: Error, LocalizedError, Equatable, Sendable {
+    public let failedItem: URL
+    public let reason: String
+    public let rollbackFailures: [String]
+
+    public init(failedItem: URL, reason: String, rollbackFailures: [String] = []) {
+        self.failedItem = failedItem
+        self.reason = reason
+        self.rollbackFailures = rollbackFailures
+    }
+
+    public var errorDescription: String? {
+        var message = "整理未完成，处理“\(failedItem.lastPathComponent)”时出错：\(reason)"
+        if rollbackFailures.isEmpty {
+            message += "\n\n已尝试把本次已经移动的文件放回原位。"
+        } else {
+            message += "\n\n自动恢复时有 \(rollbackFailures.count) 项未成功，请检查以下位置：\n"
+            message += rollbackFailures.joined(separator: "\n")
+            message += "\n\n建议先在访达中核对这些文件，再决定是否重试。"
+        }
+        return message
+    }
+}

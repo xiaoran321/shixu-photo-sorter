@@ -1,0 +1,324 @@
+import AppKit
+import Foundation
+import PhotoSorterCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+public enum IntervalChoice: String, CaseIterable, Identifiable, Sendable {
+    case oneHour
+    case sixHours
+    case twelveHours
+    case oneDay
+    case custom
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .oneHour: return "1 小时"
+        case .sixHours: return "6 小时"
+        case .twelveHours: return "12 小时"
+        case .oneDay: return "1 天"
+        case .custom: return "自定义"
+        }
+    }
+
+    public var fixedMinutes: Int? {
+        switch self {
+        case .oneHour: return 60
+        case .sixHours: return 360
+        case .twelveHours: return 720
+        case .oneDay: return 1440
+        case .custom: return nil
+        }
+    }
+}
+
+@MainActor
+public final class AppModel: ObservableObject {
+    @Published public private(set) var folderURL: URL?
+    @Published public private(set) var plan: SortPlan?
+    @Published public private(set) var result: MoveResult?
+    @Published public private(set) var isScanning = false
+    @Published public private(set) var isSorting = false
+    @Published public var errorMessage: String?
+    @Published public private(set) var choice: IntervalChoice
+    @Published public private(set) var customMinutes: Int
+    @Published public var expandedGroupIDs: Set<Date> = []
+    @Published public var isDropTargeted = false
+
+    private let defaults: UserDefaults
+    private let timeZone: TimeZone
+    private var scanTask: Task<Void, Never>?
+    private var scanGeneration = 0
+
+    private static let choiceKey = "shixu.intervalChoice"
+    private static let customMinutesKey = "shixu.customMinutes"
+
+    public init(
+        defaults: UserDefaults = .standard,
+        timeZone: TimeZone = .current,
+        choice: IntervalChoice? = nil,
+        customMinutes: Int? = nil
+    ) {
+        self.defaults = defaults
+        self.timeZone = timeZone
+
+        let storedChoice = defaults.string(forKey: Self.choiceKey)
+            .flatMap(IntervalChoice.init(rawValue:))
+        self.choice = choice ?? storedChoice ?? .oneHour
+
+        let storedMinutes = defaults.integer(forKey: Self.customMinutesKey)
+        let validStoredMinutes = GroupingSchedule.allowedMinutes.contains(storedMinutes)
+            ? storedMinutes
+            : 30
+        let candidateMinutes = customMinutes ?? validStoredMinutes
+        self.customMinutes = min(
+            max(candidateMinutes, GroupingSchedule.allowedMinutes.lowerBound),
+            GroupingSchedule.allowedMinutes.upperBound
+        )
+    }
+
+    public var intervalMinutes: Int {
+        choice.fixedMinutes ?? customMinutes
+    }
+
+    public var intervalSummary: String {
+        let minutes = intervalMinutes
+        if minutes % 1440 == 0 {
+            return "每 \(minutes / 1440) 天"
+        }
+        if minutes % 60 == 0 {
+            return "每 \(minutes / 60) 小时"
+        }
+        return "每 \(minutes) 分钟"
+    }
+
+    // MARK: - Folder selection
+
+    public func chooseFolder() {
+        guard !isSorting else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择要整理的文件夹"
+        panel.message = "选择包含照片等文件的文件夹。只处理此文件夹根目录中的文件。"
+        panel.prompt = "选择文件夹"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.resolvesAliases = true
+
+        if panel.runModal() == .OK, let url = panel.url {
+            selectFolder(url)
+        }
+    }
+
+    public func selectFolder(_ url: URL) {
+        guard !isSorting else { return }
+        let normalized = url.standardizedFileURL
+        guard isPlainDirectory(normalized) else {
+            errorMessage = "请拖入或选择一个普通的文件夹，而不是应用程序、文件包或单个文件。"
+            return
+        }
+
+        scanTask?.cancel()
+        scanGeneration += 1
+        folderURL = normalized
+        plan = nil
+        result = nil
+        expandedGroupIDs = []
+        errorMessage = nil
+        startScan(folder: normalized, intervalMinutes: intervalMinutes, debounce: false)
+    }
+
+    private func isPlainDirectory(_ url: URL) -> Bool {
+        guard url.isFileURL else { return false }
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]) else {
+            return false
+        }
+        return values.isDirectory == true && values.isPackage != true
+    }
+
+    // MARK: - Drop handling
+
+    public func acceptDrop(providers: [NSItemProvider]) -> Bool {
+        guard !isSorting else { return false }
+        guard providers.count == 1, let provider = providers.first,
+              provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) else {
+            errorMessage = providers.count > 1
+                ? "一次只能拖入一个文件夹，请逐个整理。"
+                : "没有读取到文件夹，请从访达重新拖入一个文件夹。"
+            return false
+        }
+
+        provider.loadItem(
+            forTypeIdentifier: UTType.fileURL.identifier,
+            options: nil
+        ) { [weak self] item, _ in
+            let droppedURL: URL?
+            if let data = item as? Data {
+                droppedURL = URL(dataRepresentation: data, relativeTo: nil)
+            } else if let url = item as? URL {
+                droppedURL = url
+            } else if let url = item as? NSURL {
+                droppedURL = url as URL
+            } else if let text = item as? String {
+                droppedURL = URL(string: text)
+            } else {
+                droppedURL = nil
+            }
+
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let droppedURL, droppedURL.isFileURL {
+                    self.selectFolder(droppedURL)
+                } else {
+                    self.errorMessage = "没有读取到文件夹，请从访达重新拖入一个文件夹。"
+                }
+            }
+        }
+        return true
+    }
+
+    // MARK: - Interval settings
+
+    public func setChoice(_ newChoice: IntervalChoice) {
+        guard newChoice != choice, !isSorting else { return }
+        choice = newChoice
+        defaults.set(newChoice.rawValue, forKey: Self.choiceKey)
+        rescan(debounce: false)
+    }
+
+    public func setCustomMinutes(_ newValue: Int) {
+        let clamped = min(
+            max(newValue, GroupingSchedule.allowedMinutes.lowerBound),
+            GroupingSchedule.allowedMinutes.upperBound
+        )
+        guard clamped != customMinutes, !isSorting else { return }
+        customMinutes = clamped
+        defaults.set(clamped, forKey: Self.customMinutesKey)
+        if choice == .custom {
+            rescan(debounce: true)
+        }
+    }
+
+    // MARK: - Scanning and sorting
+
+    public func rescan(debounce: Bool = false) {
+        guard let folderURL, !isSorting else { return }
+        scanTask?.cancel()
+        scanGeneration += 1
+        startScan(
+            folder: folderURL,
+            intervalMinutes: intervalMinutes,
+            debounce: debounce
+        )
+    }
+
+    public func reloadCurrentFolder() {
+        guard !isSorting, folderURL != nil else { return }
+        result = nil
+        errorMessage = nil
+        plan = nil
+        expandedGroupIDs = []
+        rescan(debounce: false)
+    }
+
+    private func startScan(
+        folder: URL,
+        intervalMinutes: Int,
+        debounce: Bool
+    ) {
+        let generation = scanGeneration
+        isScanning = true
+        if plan?.intervalMinutes != intervalMinutes {
+            plan = nil
+            expandedGroupIDs = []
+        }
+
+        let zone = timeZone
+        scanTask = Task { [weak self] in
+            if debounce {
+                try? await Task.sleep(nanoseconds: 220_000_000)
+            }
+            guard !Task.isCancelled else { return }
+
+            do {
+                let newPlan = try await Task.detached(priority: .userInitiated) {
+                    try Planner.makePlan(
+                        folderURL: folder,
+                        intervalMinutes: intervalMinutes,
+                        timeZone: zone
+                    )
+                }.value
+                guard let self, !Task.isCancelled, self.scanGeneration == generation else {
+                    return
+                }
+                self.plan = newPlan
+                self.expandedGroupIDs = Set(newPlan.groups.prefix(2).map(\.start))
+                self.isScanning = false
+            } catch {
+                guard let self, !Task.isCancelled, self.scanGeneration == generation else {
+                    return
+                }
+                self.plan = nil
+                self.expandedGroupIDs = []
+                self.isScanning = false
+                self.errorMessage = Self.message(for: error)
+            }
+        }
+    }
+
+    public func startSorting() {
+        guard !isSorting, !isScanning, let currentPlan = plan, !currentPlan.isEmpty else {
+            return
+        }
+        let generation = scanGeneration
+        isSorting = true
+
+        Task { [weak self] in
+            do {
+                let moveResult = try await Task.detached(priority: .userInitiated) {
+                    try FileMover.execute(currentPlan)
+                }.value
+                guard let self, self.scanGeneration == generation else { return }
+                self.isSorting = false
+                self.plan = nil
+                self.expandedGroupIDs = []
+                self.result = moveResult
+            } catch {
+                guard let self else { return }
+                self.isSorting = false
+                self.errorMessage = Self.message(for: error)
+                // The preview is stale after any failed attempt. The rescan
+                // reflects what is actually left in the folder and waits for
+                // the user to confirm a fresh preview.
+                self.rescan(debounce: false)
+            }
+        }
+    }
+
+    public func clearError() {
+        errorMessage = nil
+    }
+
+    public func revealInFinder() {
+        guard let folderURL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([folderURL])
+    }
+
+    // MARK: - Group expansion
+
+    public func toggleGroup(_ id: Date) {
+        if expandedGroupIDs.contains(id) {
+            expandedGroupIDs.remove(id)
+        } else {
+            expandedGroupIDs.insert(id)
+        }
+    }
+
+    private static func message(for error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+}

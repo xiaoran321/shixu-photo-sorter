@@ -1,0 +1,566 @@
+import PhotoSorterCore
+import SwiftUI
+
+struct ReadyView: View {
+    @ObservedObject var model: AppModel
+    let plan: SortPlan
+    @StateObject private var confirmationState = ViewState(false)
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if let folder = model.folderURL {
+                FolderBanner(
+                    url: folder,
+                    onChange: { model.chooseFolder() }
+                )
+            }
+
+            SettingsCard(model: model, plan: plan)
+
+            PreviewCard(
+                model: model,
+                plan: plan,
+                showingConfirmation: $confirmationState.value
+            )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .alert("开始移动文件？", isPresented: $confirmationState.value) {
+            Button("取消", role: .cancel) {}
+            Button("移动 \(model.plan?.movableCount ?? plan.movableCount) 个文件") {
+                model.startSorting()
+            }
+        } message: {
+            Text(confirmationMessage)
+        }
+    }
+
+    private var confirmationMessage: String {
+        let current = model.plan ?? plan
+        return """
+        将把 \(current.movableCount) 个文件移动到 \(current.groups.count) 个时间文件夹中。这是移动，不是复制；根目录中的原文件会出现在对应文件夹内。
+
+        不会覆盖已有文件；重名文件会自动加序号。无法识别的文件留在原处。当前版本没有内置撤销，请确认预览后再继续。
+        """
+    }
+}
+
+private struct SettingsCard: View {
+    @ObservedObject var model: AppModel
+    let plan: SortPlan
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("分类间隔")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("从每天 00:00 开始，按固定长度切分")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Text(model.intervalSummary)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.brandOrange)
+            }
+
+            HStack(spacing: 12) {
+                IntervalSegmentedControl(model: model)
+
+                if model.choice == .custom {
+                    CustomMinutesEditor(model: model)
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.16), value: model.choice)
+
+            Divider()
+
+            HStack(spacing: 10) {
+                StatItem(
+                    title: "可整理文件",
+                    value: plan.movableCount,
+                    tint: .brandOrange
+                )
+                Divider().frame(height: 26)
+                StatItem(
+                    title: "将创建文件夹",
+                    value: plan.groups.count,
+                    tint: .brandTeal
+                )
+                Divider().frame(height: 26)
+                StatItem(
+                    title: "留在原处",
+                    value: plan.unclassifiedCount,
+                    tint: .secondary
+                )
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
+        .shixuCard(cornerRadius: 16)
+    }
+
+}
+
+private struct IntervalSegmentedControl: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(IntervalChoice.allCases) { option in
+                let isSelected = model.choice == option
+                Button {
+                    model.setChoice(option)
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.white : Color.primary.opacity(0.76))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isSelected ? Color.brandOrange : Color.clear)
+                        )
+                        .shadow(
+                            color: isSelected ? Color.brandOrange.opacity(0.22) : Color.clear,
+                            radius: 4,
+                            x: 0,
+                            y: 2
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PlainPressButtonStyle())
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(0.065))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.075), lineWidth: 1)
+        )
+        .animation(.easeInOut(duration: 0.15), value: model.choice)
+    }
+}
+
+private struct StatItem: View {
+    let title: String
+    let value: Int
+    let tint: Color
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Text("\(value)")
+                .font(.system(size: 19, weight: .bold, design: .rounded))
+                .foregroundStyle(tint)
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct CustomMinutesEditor: View {
+    @ObservedObject var model: AppModel
+    @StateObject private var textState = ViewState("")
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField("分钟", text: $textState.value)
+                .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 56)
+                .focused($isFocused)
+                .onSubmit {
+                    commit()
+                }
+
+            Text("分钟")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize()
+
+            Stepper(
+                "自定义分钟",
+                value: customMinutesBinding,
+                in: GroupingSchedule.allowedMinutes,
+                step: 5
+            )
+            .labelsHidden()
+        }
+        .onAppear {
+            textState.value = String(model.customMinutes)
+        }
+        .onChange(of: model.customMinutes) { newValue in
+            if !isFocused {
+                textState.value = String(newValue)
+            }
+        }
+        .onChange(of: isFocused) { focused in
+            if !focused {
+                commit()
+            }
+        }
+    }
+
+    private var customMinutesBinding: Binding<Int> {
+        Binding(
+            get: { model.customMinutes },
+            set: { newValue in
+                commit(newValue)
+                textState.value = String(model.customMinutes)
+            }
+        )
+    }
+
+    private func commit(_ proposed: Int? = nil) {
+        let trimmed = textState.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = proposed ?? Int(trimmed) ?? model.customMinutes
+        model.setCustomMinutes(value)
+        textState.value = String(model.customMinutes)
+    }
+}
+
+private struct PreviewCard: View {
+    @ObservedObject var model: AppModel
+    let plan: SortPlan
+    @Binding var showingConfirmation: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            previewHeader
+
+            Divider()
+
+            ShixuScrollView {
+                Group {
+                    if plan.groups.count > 80 {
+                        LazyVStack(spacing: 8) {
+                            previewRows
+                        }
+                    } else {
+                        VStack(spacing: 8) {
+                            previewRows
+                        }
+                    }
+                }
+                .padding(12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            footer
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .shixuCard(cornerRadius: 18)
+    }
+
+    private var previewHeader: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("整理预览")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("\(plan.groups.count) 个时间文件夹 · \(plan.movableCount) 个文件")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if model.isScanning {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("正在更新…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Button {
+                    model.rescan()
+                } label: {
+                    Label("重新扫描", systemImage: "arrow.clockwise")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(PlainPressButtonStyle())
+                .help("重新读取根目录中当前的文件")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    @ViewBuilder
+    private var previewRows: some View {
+        if plan.groups.isEmpty {
+            EmptyPreview()
+        } else {
+            ForEach(plan.groups) { group in
+                GroupRow(
+                    group: group,
+                    isExpanded: model.expandedGroupIDs.contains(group.id),
+                    onToggle: { model.toggleGroup(group.id) }
+                )
+            }
+        }
+
+        if !plan.unclassified.isEmpty {
+            UnclassifiedPanel(files: plan.unclassified)
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Image(systemName: plan.renamedCount > 0 ? "exclamationmark.triangle.fill" : "info.circle")
+                .font(.system(size: 12))
+                .foregroundStyle(plan.renamedCount > 0 ? Color.orange : Color.secondary)
+
+            Text(footerNote)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 12)
+
+            Button {
+                showingConfirmation = true
+            } label: {
+                Label("整理 \(plan.movableCount) 个文件", systemImage: "folder.badge.plus")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(plan.isEmpty || model.isScanning || model.isSorting)
+            .help(plan.isEmpty ? "没有可移动的文件" : "先确认，再将文件移动到对应的日期时间文件夹")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+    }
+
+    private var footerNote: String {
+        if plan.isEmpty {
+            return "没有可移动的文件。无法识别或不符合规则的文件会留在原处。"
+        }
+        if plan.renamedCount > 0 {
+            return "\(plan.renamedCount) 个重名文件会自动加序号，不覆盖已有文件；其余文件原名保持不变。"
+        }
+        return "只移动，不复制；无法识别的文件留在原处。当前版本没有内置撤销。"
+    }
+}
+
+private struct GroupRow: View {
+    let group: SortGroup
+    let isExpanded: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button(action: onToggle) {
+                HStack(spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(Color.brandOrange.opacity(0.11))
+                        Image(systemName: "folder.fill")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Color.brandOrange)
+                    }
+                    .frame(width: 34, height: 34)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(group.directoryName)
+                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                        HStack(spacing: 5) {
+                            Text("\(group.moves.count) 个文件")
+                            if group.moves.contains(where: \.wasRenamed) {
+                                Text("· 含重名改名")
+                                    .foregroundStyle(Color.orange)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainPressButtonStyle())
+            .accessibilityLabel("\(group.directoryName)，\(group.moves.count) 个文件")
+            .accessibilityHint(isExpanded ? "收起这个文件夹的文件列表" : "展开查看这个文件夹的文件列表")
+
+            if isExpanded {
+                VStack(spacing: 0) {
+                    ForEach(Array(group.moves.enumerated()), id: \.offset) { index, move in
+                        if index > 0 {
+                            Divider()
+                                .padding(.leading, 41)
+                                .padding(.trailing, 12)
+                        }
+                        PlannedFileRow(move: move)
+                    }
+                }
+                .padding(.bottom, 7)
+                .transition(.opacity)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.primary.opacity(0.035))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.055), lineWidth: 1)
+        )
+        .animation(.easeInOut(duration: 0.16), value: isExpanded)
+    }
+}
+
+private struct PlannedFileRow: View {
+    let move: PlannedMove
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Image(systemName: "photo")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.brandOrange.opacity(0.82))
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(move.destinationFilename)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if move.wasRenamed {
+                    Text("原名：\(move.filename)")
+                        .font(.caption2)
+                        .foregroundStyle(Color.orange)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            Text(move.matchedText)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help("从文件名识别到的时间：\(move.matchedText)")
+        }
+        .padding(.leading, 41)
+        .padding(.trailing, 13)
+        .padding(.vertical, 7)
+        .help(move.source.path)
+    }
+}
+
+private struct UnclassifiedPanel: View {
+    let files: [UnclassifiedFile]
+    @StateObject private var expansionState = ViewState(false)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                expansionState.value.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.orange)
+                    Text("\(files.count) 个文件留在原处")
+                        .font(.caption.weight(.medium))
+                    Spacer()
+                    Text(expansionState.value ? "收起" : "查看原因")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainPressButtonStyle())
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+
+            if expansionState.value {
+                VStack(spacing: 0) {
+                    ForEach(Array(files.enumerated()), id: \.offset) { index, file in
+                        if index > 0 {
+                            Divider()
+                                .padding(.leading, 29)
+                        }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "doc")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 18)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(file.filename)
+                                    .font(.system(size: 12))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text(file.reason.message)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 10)
+                        .help(file.url.path)
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.orange.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.15), lineWidth: 1)
+        )
+        .animation(.easeInOut(duration: 0.16), value: expansionState.value)
+    }
+}
+
+private struct EmptyPreview: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 30, weight: .regular))
+                .foregroundStyle(.secondary)
+            Text("没有可整理的文件")
+                .font(.headline)
+            Text("请确认根目录中的文件名包含有效的日期和时间，且精确到秒。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+}
