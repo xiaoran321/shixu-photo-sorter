@@ -33,11 +33,11 @@
 
 **系统要求**：macOS 13 或更新版本；Universal 版本支持 Apple 芯片与 Intel Mac。
 
-1. 从 [v1.4.0 发布页](https://github.com/xiaoran321/shixu-photo-sorter/releases/tag/v1.4.0) 下载 [Shixu-1.4.0-macOS-universal.dmg](https://github.com/xiaoran321/shixu-photo-sorter/releases/download/v1.4.0/Shixu-1.4.0-macOS-universal.dmg)，同页也提供 `Shixu-1.4.0-macOS-universal.dmg.sha256`。
+1. 从 [v1.2.0 发布页](https://github.com/xiaoran321/shixu-photo-sorter/releases/tag/v1.2.0) 下载 [Shixu-1.2.0-macOS-universal.dmg](https://github.com/xiaoran321/shixu-photo-sorter/releases/download/v1.2.0/Shixu-1.2.0-macOS-universal.dmg)，同页也提供 `Shixu-1.2.0-macOS-universal.dmg.sha256`。
 2. 打开 DMG，把“时序”拖入 Applications（应用程序）文件夹。
 3. 推出磁盘映像，从“应用程序”或启动台打开“时序”。
 
-本次 v1.4.0 的 SHA-256：`6d3d2ff848354873d76e27cf574b9d09cfb163ff066826bdb244eb92556114c1`。
+本次 v1.2.0 的 SHA-256：`ea623dc57a389ae72e7ba195558bfde4d974e63801c29c16fd17e50277ff163c`。
 
 ### 关于首次打开时的安全提示
 
@@ -243,15 +243,15 @@ git clone https://github.com/xiaoran321/shixu-photo-sorter.git
 cd shixu-photo-sorter
 
 swift test                         # 核心分类、文件移动与界面模型测试
-VERSION=1.4.0 ./scripts/build_app.sh   # 构建 Universal .app，临时签名并校验
-VERSION=1.4.0 ./scripts/build_dmg.sh   # 生成、挂载并校验 DMG 与 SHA-256
+VERSION=1.2.0 ./scripts/build_app.sh   # 构建 Universal .app，临时签名并校验
+VERSION=1.2.0 ./scripts/build_dmg.sh   # 生成、挂载并校验 DMG 与 SHA-256
 ```
 
 构建产物：
 
 - 应用：`.build/release-bundle/时序.app`
-- 磁盘映像：`dist/Shixu-1.4.0-macOS-universal.dmg`
-- 校验文件：`dist/Shixu-1.4.0-macOS-universal.dmg.sha256`
+- 磁盘映像：`dist/Shixu-1.2.0-macOS-universal.dmg`
+- 校验文件：`dist/Shixu-1.2.0-macOS-universal.dmg.sha256`
 
 生成应用图标（可选，需要安装了 Pillow 的 Python）：
 
@@ -301,3 +301,22 @@ GitHub Actions 的持续集成配置位于 `.github/workflows/ci.yml`。
 ## 许可证
 
 本项目使用 [MIT License](LICENSE)。
+
+---
+
+<a id="sponsor"></a>
+
+## 支持这个项目
+
+如果“时序”对你有帮助，可以通过支付宝或微信自愿赞助，支持项目继续维护。
+
+赞助完全自愿，不会解锁额外功能，也不影响你使用应用或获得后续更新。
+
+<p align="center">
+  <img src="docs/sponsor/alipay.png" alt="支付宝赞助二维码" width="180">
+  <img src="docs/sponsor/wechat.png" alt="微信支付赞助二维码" width="180">
+</p>
+
+<p align="center"><sub>支付宝 · 微信支付</sub></p>
+
+谢谢你的支持。
